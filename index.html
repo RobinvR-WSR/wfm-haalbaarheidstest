@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Haalbaarheidstest WFM Forecasting</title>
+<link rel="icon" href="data:,">
+<style>
+:root { --bg:#f6f7f9; --vlak:#fff; --tekst:#17202a; --zacht:#5d6b7a; --lijn:#dde2e8; --accent:#1f5fbf; --goed:#16794a; --matig:#9a6200; --slecht:#b3261e; }
+@media (prefers-color-scheme: dark) { :root { --bg:#12161c; --vlak:#1b212a; --tekst:#e7ebf0; --zacht:#9aa7b6; --lijn:#2d3641; --accent:#6ea3f0; --goed:#5cc794; --matig:#e0ac4d; --slecht:#f2867e; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--tekst); font:15px/1.5 "Segoe UI", system-ui, sans-serif; }
+main { max-width:880px; margin:0 auto; padding:24px 16px 60px; }
+h1 { font-size:1.5rem; margin:0 0 4px; } h2 { font-size:1.05rem; margin:0 0 8px; }
+section { background:var(--vlak); border:1px solid var(--lijn); border-radius:8px; padding:16px; margin-top:16px; overflow-x:auto; }
+table { width:100%; border-collapse:collapse; font-size:.92rem; }
+th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--lijn); vertical-align:top; }
+th { color:var(--zacht); font-weight:600; }
+.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.zacht { color:var(--zacht); font-size:.9rem; }
+.badge { display:inline-block; border:1px solid var(--matig); color:var(--matig); border-radius:4px; padding:1px 8px; font-size:.8rem; font-weight:700; }
+.goed { color:var(--goed); font-weight:600; } .matig { color:var(--matig); font-weight:600; } .slecht { color:var(--slecht); font-weight:600; }
+button { font:inherit; padding:8px 16px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:var(--vlak); cursor:pointer; }
+button.tweede { background:transparent; color:var(--accent); }
+button:disabled { opacity:.5; cursor:default; }
+textarea { width:100%; height:220px; margin-top:10px; font:12px/1.4 Consolas, monospace; background:var(--bg); color:var(--tekst); border:1px solid var(--lijn); border-radius:6px; padding:8px; }
+[hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <span class="badge">SYNTHETISCHE TESTDATA</span>
+  <h1>Haalbaarheidstest WFM Forecasting</h1>
+  <p class="zacht">Stap 0. Python draait volledig in deze browser. Er wordt niets geüpload of opgeslagen op een server.
+  De browser haalt wel bibliotheken op van <code>cdn.jsdelivr.net</code>, <code>pypi.org</code> en <code>files.pythonhosted.org</code>.</p>
+  <p><button id="start">Start test</button> <span id="status" class="zacht" role="status"></span></p>
+
+  <section id="oordeelblok" hidden>
+    <h2>Oordeel</h2>
+    <table><thead><tr><th>Onderdeel</th><th>Gemeten</th><th>Oordeel</th><th>Norm (voorstel)</th></tr></thead><tbody id="oordeel"></tbody></table>
+  </section>
+
+  <section>
+    <h2>Laden</h2>
+    <table><thead><tr><th>Stap</th><th class="num">Seconden</th><th>Resultaat</th></tr></thead><tbody id="stappen"></tbody></table>
+    <p class="zacht" id="netwerk"></p>
+  </section>
+
+  <section>
+    <h2>Rekentijd per model</h2>
+    <table><thead><tr><th>Niveau</th><th>Model</th><th class="num">Seconden</th><th class="num">Train / vooruit</th><th class="num">WAPE*</th></tr></thead><tbody id="modellen"></tbody></table>
+    <p class="zacht">* Alleen een controle dat er echt gerekend is. Op verzonnen data en met vaste instellingen zegt de WAPE niets over welk model op jouw data het beste is.</p>
+  </section>
+
+  <section id="rapportblok" hidden>
+    <h2>Rapport</h2>
+    <p class="zacht">Bevat browsertype, tijden en foutmeldingen. Geen namen of bedrijfsgegevens.</p>
+    <button id="kopieer">Kopieer rapport</button> <button id="opnieuw" class="tweede">Herlaad voor tweede meting</button> <span id="gekopieerd" class="zacht"></span>
+    <textarea id="rapport" readonly></textarea>
+  </section>
+</main>
+
+<script type="application/json" id="bronnen">{"__init__.py": "\"\"\"wfm_core: rekenkern zonder browser- of webafhankelijkheden (draait in Pyodide en op een server).\"\"\"\n\n__version__ = \"0.0.1\"\n", "benchmark.py": "\"\"\"Haalbaarheidstest (stap 0): echte modelfits op synthetische data, met tijdmeting.\n\nDe modellen hebben vaste, eenvoudige instellingen. Dit meet snelheid en werking,\nniet welk model het beste is.\n\"\"\"\nimport time\nimport warnings\n\nimport numpy as np\nimport pandas as pd\n\nfrom . import synthetic\n\nWEEK_H = 78  # 18 maanden\n\n\n# ---------------------------------------------------------------- hulpfuncties\ndef wape(werkelijk, forecast):\n    return float(np.abs(werkelijk - forecast).sum() / np.abs(werkelijk).sum() * 100)\n\n\ndef fourier(t, periode, k):\n    return np.column_stack([f(2 * np.pi * i * t / periode) for i in range(1, k + 1) for f in (np.sin, np.cos)])\n\n\ndef kenmerken(idx, t, intraday=False):\n    \"\"\"Alleen kenmerken die voor de toekomst bekend zijn (kalender en tijd), dus geen datalek.\"\"\"\n    doy = idx.dayofyear.to_numpy()\n    kolommen = [t, np.sin(2 * np.pi * doy / 365.25), np.cos(2 * np.pi * doy / 365.25), idx.month.to_numpy()]\n    if intraday:\n        kolommen += [idx.weekday.to_numpy(), idx.hour.to_numpy() * 2 + idx.minute.to_numpy() // 30]\n    return np.column_stack(kolommen).astype(float)\n\n\n# ---------------------------------------------------------------- modellen: f(train, test_index) -> forecast\ndef seizoens_naief(m):\n    def f(train, idx):\n        y = train.to_numpy()\n        return np.array([y[len(y) - m + i % m] for i in range(len(idx))])\n    return f\n\n\ndef ets(m, seizoen):\n    def f(train, idx):\n        from statsmodels.tsa.holtwinters import ExponentialSmoothing\n        model = ExponentialSmoothing(train.to_numpy(), trend=\"add\", damped_trend=True, seasonal=seizoen,\n                                     seasonal_periods=m, initialization_method=\"estimated\")\n        return np.asarray(model.fit().forecast(len(idx)))\n    return f\n\n\ndef arima_fourier(train, idx):\n    from statsmodels.tsa.arima.model import ARIMA\n    n, h = len(train), len(idx)\n    t = np.arange(n + h)\n    x = np.column_stack([t / 52.18, fourier(t, 52.18, 4)])\n    fit = ARIMA(train.to_numpy(), exog=x[:n], order=(1, 0, 1), trend=\"c\").fit()\n    return np.asarray(fit.forecast(h, exog=x[n:]))\n\n\ndef sarima_dag(train, idx):\n    from statsmodels.tsa.statespace.sarimax import SARIMAX\n    fit = SARIMAX(train.to_numpy(), order=(1, 0, 1), seasonal_order=(0, 1, 1, 7)).fit(disp=False)\n    return np.asarray(fit.forecast(len(idx)))\n\n\ndef boosting(soort, intraday=False):\n    def f(train, idx):\n        n = len(train)\n        x_train = kenmerken(train.index, np.arange(n), intraday)\n        x_test = kenmerken(idx, np.arange(n, n + len(idx)), intraday)\n        if soort == \"sklearn\":\n            from sklearn.ensemble import HistGradientBoostingRegressor\n            model = HistGradientBoostingRegressor(max_iter=200, learning_rate=0.05, random_state=0)\n        elif soort == \"lightgbm\":\n            from lightgbm import LGBMRegressor\n            model = LGBMRegressor(n_estimators=200, learning_rate=0.05, random_state=0, n_jobs=1, verbose=-1)\n        else:\n            from xgboost import XGBRegressor\n            model = XGBRegressor(n_estimators=200, learning_rate=0.05, max_depth=5, random_state=0, n_jobs=1)\n        model.fit(x_train, train.to_numpy())\n        return np.asarray(model.predict(x_test))\n    return f\n\n\ndef dag_maal_profiel(train, idx):\n    \"\"\"Intervalforecast als dagforecast (laatste 8 gelijke weekdagen) x intradagprofiel per weekdag.\"\"\"\n    s = synthetic.SLOTS_PER_DAG\n    dag = train.resample(\"D\").sum()\n    matrix = train.to_numpy().reshape(-1, s)\n    dagen = idx.normalize().unique()\n    uit = []\n    for d in dagen:\n        gelijk = np.where(dag.index.weekday == d.weekday())[0][-8:]\n        totaal = matrix[gelijk].sum()\n        profiel = matrix[gelijk].sum(axis=0) / totaal if totaal else np.zeros(s)\n        uit.append(profiel * totaal / len(gelijk))\n    return np.concatenate(uit)\n\n\n# ---------------------------------------------------------------- reeksen\ndef _week():\n    y = synthetic.weekvolume()\n    return y[:-WEEK_H], y[-WEEK_H:]\n\n\ndef _dag():\n    y = synthetic.dagvolume(weken=208)\n    return y[:-91], y[-91:]\n\n\ndef _interval():\n    y = synthetic.intervalvolume()\n    n = 28 * synthetic.SLOTS_PER_DAG\n    return y[:-n], y[-n:]\n\n\nTAKEN = {\n    # id: (niveau, naam, reeks, model)\n    \"week_snaief\": (\"Week (18 mnd vooruit)\", \"Seasonal Naive\", _week, seizoens_naief(52)),\n    \"week_ets\": (\"Week (18 mnd vooruit)\", \"ETS Holt-Winters\", _week, ets(52, \"add\")),\n    \"week_arima\": (\"Week (18 mnd vooruit)\", \"ARIMA + Fourier\", _week, arima_fourier),\n    \"week_hgb\": (\"Week (18 mnd vooruit)\", \"Gradient boosting (scikit-learn)\", _week, boosting(\"sklearn\")),\n    \"week_lgbm\": (\"Week (18 mnd vooruit)\", \"LightGBM\", _week, boosting(\"lightgbm\")),\n    \"week_xgb\": (\"Week (18 mnd vooruit)\", \"XGBoost\", _week, boosting(\"xgboost\")),\n    \"dag_ets\": (\"Dag (13 weken vooruit)\", \"ETS Holt-Winters\", _dag, ets(7, \"add\")),\n    \"dag_sarima\": (\"Dag (13 weken vooruit)\", \"SARIMA(1,0,1)(0,1,1)7\", _dag, sarima_dag),\n    \"int_profiel\": (\"Interval (4 weken vooruit)\", \"Dagforecast x profiel\", _interval, dag_maal_profiel),\n    \"int_lgbm\": (\"Interval (4 weken vooruit)\", \"LightGBM\", _interval, boosting(\"lightgbm\", intraday=True)),\n    \"int_xgb\": (\"Interval (4 weken vooruit)\", \"XGBoost\", _interval, boosting(\"xgboost\", intraday=True)),\n}\n\nBACKTEST_MODELLEN = [\"week_snaief\", \"week_ets\", \"week_arima\"]\n\n\ndef takenlijst():\n    lijst = [{\"id\": k, \"niveau\": v[0], \"naam\": v[1]} for k, v in TAKEN.items()]\n    lijst.append({\"id\": \"backtest\", \"niveau\": \"Week (rolling backtest)\", \"naam\": \"3 modellen x 8 startmomenten\"})\n    return lijst\n\n\ndef _fit(model, train, test):\n    with warnings.catch_warnings(record=True) as gevangen:\n        warnings.simplefilter(\"always\")\n        start = time.perf_counter()\n        forecast = np.maximum(model(train, test.index), 0)\n        duur = time.perf_counter() - start\n    if len(forecast) != len(test) or not np.isfinite(forecast).all():\n        raise ValueError(\"model gaf een onbruikbare forecast\")\n    convergentie = any(\"Convergence\" in w.category.__name__ for w in gevangen)\n    return forecast, duur, convergentie\n\n\ndef _backtest(startmomenten=8, stap=4, h=52):\n    \"\"\"Rolling origin: elk startmoment traint alleen op data van voor dat moment.\"\"\"\n    y = synthetic.weekvolume()\n    resultaten = {k: [] for k in BACKTEST_MODELLEN}\n    start = time.perf_counter()\n    for i in range(startmomenten):\n        einde = len(y) - h - (startmomenten - 1 - i) * stap\n        train, test = y[:einde], y[einde:einde + h]\n        assert train.index[-1] < test.index[0]\n        for k in BACKTEST_MODELLEN:\n            forecast, _, _ = _fit(TAKEN[k][3], train, test)\n            resultaten[k].append(wape(test.to_numpy(), forecast))\n    duur = time.perf_counter() - start\n    fits = startmomenten * len(BACKTEST_MODELLEN)\n    return {\"seconden\": duur, \"fits\": fits, \"seconden_per_fit\": duur / fits, \"horizon\": h,\n            \"wape_per_model\": {TAKEN[k][1]: float(np.mean(v)) for k, v in resultaten.items()}}\n\n\ndef voer_uit(taak_id):\n    \"\"\"Voer een taak uit en geef een JSON-geschikt resultaat. Fouten komen terug als tekst.\"\"\"\n    try:\n        if taak_id == \"backtest\":\n            return {\"id\": taak_id, \"ok\": True, **_backtest()}\n        _, _, reeks, model = TAKEN[taak_id]\n        train, test = reeks()\n        forecast, duur, convergentie = _fit(model, train, test)\n        return {\"id\": taak_id, \"ok\": True, \"seconden\": duur, \"n_train\": len(train), \"horizon\": len(test),\n                \"wape\": wape(test.to_numpy(), forecast), \"forecast_som\": float(forecast.sum()),\n                \"convergentiewaarschuwing\": convergentie}\n    except Exception as fout:  # een mislukte taak mag de rest niet stoppen\n        return {\"id\": taak_id, \"ok\": False, \"fout\": f\"{type(fout).__name__}: {fout}\"}\n\n\ndef versies():\n    import importlib\n    import platform\n    uit = {\"python\": platform.python_version()}\n    for naam in (\"numpy\", \"pandas\", \"scipy\", \"statsmodels\", \"sklearn\", \"lightgbm\", \"xgboost\",\n                 \"pydantic\", \"holidays\", \"openpyxl\"):\n        try:\n            uit[naam] = importlib.import_module(naam).__version__\n        except Exception as fout:\n            uit[naam] = f\"niet beschikbaar ({type(fout).__name__})\"\n    return uit\n", "synthetic.py": "\"\"\"SYNTHETISCHE testdata. Verzonnen patronen, geen echte contactcenterdata.\"\"\"\nimport numpy as np\nimport pandas as pd\n\nWEEKDAGPROFIEL = np.array([1.30, 1.10, 1.00, 0.95, 0.90, 0.25, 0.0])  # ma t/m zo, zondag dicht\nSLOTS_PER_DAG = 20  # halve uren van 08:00 tot 18:00\n\n\ndef dagvolume(weken=261, seed=42, start=\"2021-01-04\"):\n    rng = np.random.default_rng(seed)\n    idx = pd.date_range(start, periods=weken * 7, freq=\"D\")\n    jaren = np.arange(len(idx)) / 365.25\n    seizoen = 1 + 0.12 * np.cos(2 * np.pi * (idx.dayofyear.to_numpy() - 15) / 365.25)\n    trend = 1 - 0.03 * jaren\n    ruis = rng.lognormal(0, 0.07, len(idx))\n    waarde = 1200 * WEEKDAGPROFIEL[idx.weekday] * seizoen * trend * ruis\n    dicht = ((idx.month == 1) & (idx.day == 1)) | ((idx.month == 12) & idx.day.isin([25, 26]))\n    waarde[dicht] = 0\n    return pd.Series(np.round(waarde), index=idx, name=\"volume\")\n\n\ndef weekvolume(weken=261, seed=42):\n    return dagvolume(weken, seed).resample(\"W-MON\", label=\"left\", closed=\"left\").sum()\n\n\ndef intervalvolume(weken=104, seed=7):\n    \"\"\"Halfuurwaarden: dagvolume verdeeld met een profiel met ochtend- en middagpiek, plus Poisson-ruis.\"\"\"\n    rng = np.random.default_rng(seed)\n    dag = dagvolume(weken, seed)\n    x = np.arange(SLOTS_PER_DAG)\n    profiel = np.exp(-((x - 4) ** 2) / 18) + 0.8 * np.exp(-((x - 13) ** 2) / 14) + 0.25\n    profiel /= profiel.sum()\n    verwacht = np.outer(dag.to_numpy(), profiel).ravel()\n    tijden = dag.index.repeat(SLOTS_PER_DAG) + pd.to_timedelta(np.tile(8 * 60 + 30 * x, len(dag)), unit=\"min\")\n    return pd.Series(rng.poisson(verwacht).astype(float), index=tijden, name=\"volume\")\n"}</script>
+
+<script type="text/js-worker" id="workercode">
+const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
+const PAKKETTEN = [["numpy","numpy"],["pandas","pandas"],["scipy","scipy"],["statsmodels","statsmodels"],
+  ["scikit-learn","sklearn"],["lightgbm","lightgbm"],["xgboost","xgboost"],["pydantic","pydantic"]];
+const meld = (b) => self.postMessage(b);
+const kort = (e) => String(e && e.message || e).trim().split("\n").slice(-3).join(" ").slice(0, 400);
+
+async function stap(naam, werk) {
+  meld({type:"stap", naam, status:"bezig"});
+  const t = performance.now();
+  try {
+    const detail = await werk();
+    meld({type:"stap", naam, status:"ok", sec:(performance.now()-t)/1000, detail: detail || ""});
+    return true;
+  } catch (e) {
+    meld({type:"stap", naam, status:"fout", sec:(performance.now()-t)/1000, detail: kort(e)});
+    return false;
+  }
+}
+
+self.onmessage = async ({data}) => {
+  let py;
+  const ok = await stap("Python-runtime (Pyodide) starten", async () => {
+    const { loadPyodide } = await import(PYODIDE + "pyodide.mjs");
+    py = await loadPyodide({ indexURL: PYODIDE });
+    return "Pyodide " + py.version;
+  });
+  if (!ok) return meld({type:"klaar", fataal:true});
+
+  const laad = async (pakket) => {
+    const fouten = [];
+    await py.loadPackage(pakket, {errorCallback: (m) => fouten.push(m), messageCallback: () => {}});
+    if (fouten.length) throw new Error(fouten.join(" "));
+  };
+  for (const [pakket, module] of PAKKETTEN) {
+    await stap("Download " + pakket, () => laad(pakket));
+    await stap("Import " + module, () => { py.runPython("import " + module); });
+  }
+  await stap("Installeren van PyPI: holidays, openpyxl", async () => {
+    await laad("micropip");
+    await py.pyimport("micropip").install(["holidays", "openpyxl"]);
+    py.runPython("import holidays, openpyxl");
+  });
+
+  let taken = [], versies = {};
+  const motor = await stap("Eigen rekenkern (wfm_core) laden", () => {
+    py.FS.mkdirTree("/wfm/wfm_core");
+    for (const [naam, code] of Object.entries(data.bronnen)) py.FS.writeFile("/wfm/wfm_core/" + naam, code);
+    py.runPython("import sys, json; sys.path.insert(0, '/wfm'); from wfm_core import benchmark");
+    taken = JSON.parse(py.runPython("json.dumps(benchmark.takenlijst())"));
+    versies = JSON.parse(py.runPython("json.dumps(benchmark.versies())"));
+  });
+  if (!motor) return meld({type:"klaar", fataal:true});
+  meld({type:"geladen", taken, versies});
+
+  for (const taak of taken) {
+    meld({type:"bezig", taak});
+    let resultaat;
+    try {
+      py.globals.set("taak_id", taak.id);
+      resultaat = JSON.parse(py.runPython("json.dumps(benchmark.voer_uit(taak_id))"));
+    } catch (e) {
+      resultaat = {id: taak.id, ok:false, fout: kort(e)};
+    }
+    meld({type:"model", taak, resultaat});
+  }
+
+  const bron = performance.getEntriesByType("resource");
+  const mb = (veld) => bron.reduce((s, r) => s + (r[veld] || 0), 0) / 1048576;
+  meld({type:"klaar", geheugenMB: py._module.HEAPU8 ? py._module.HEAPU8.length / 1048576 : null,
+        netwerk: {bestanden: bron.length, grootteMB: mb("encodedBodySize"), overgehaaldMB: mb("transferSize")}});
+};
+</script>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const rapport = { gestart:null, omgeving:{}, stappen:[], modellen:[], versies:{} };
+const sec = (s) => s == null ? "" : s < 0.01 ? "<0,01" : s.toFixed(2).replace(".", ",");
+const getal = (x, n = 1) => x.toFixed(n).replace(".", ",");
+let wacht, maxVertraging = 0, wasVerborgen = false, hartslag;
+
+function rij(tbody, cellen, id) {
+  let tr = id && document.getElementById(id);
+  if (!tr) { tr = document.createElement("tr"); if (id) tr.id = id; $(tbody).appendChild(tr); }
+  tr.replaceChildren(...cellen.map(([tekst, klasse]) => {
+    const td = document.createElement("td"); td.textContent = tekst; if (klasse) td.className = klasse; return td;
+  }));
+}
+
+function bewaak() {
+  clearTimeout(wacht);
+  wacht = setTimeout(() => { $("status").textContent = "Al 2 minuten geen voortgang. Mogelijk blokkeert het netwerk een download, of dit apparaat is erg traag."; }, 120000);
+}
+
+function oordeelRij(onderdeel, gemeten, niveau, norm) {
+  rij("oordeel", [[onderdeel], [gemeten], [niveau.toUpperCase(), niveau], [norm, "zacht"]]);
+  rapport.oordeel.push({onderdeel, gemeten, oordeel:niveau, norm});
+}
+const trap = (x, goed, matig) => x <= goed ? "goed" : x <= matig ? "matig" : "slecht";
+
+function afronden(bericht) {
+  clearTimeout(wacht); clearInterval(hartslag);
+  rapport.oordeel = []; rapport.geheugenMB = bericht.geheugenMB; rapport.netwerk = bericht.netwerk;
+  rapport.maxSchermVertragingMs = Math.round(maxVertraging); rapport.tabWasVerborgen = wasVerborgen;
+  rapport.totaalSeconden = (performance.now() - rapport.t0) / 1000;
+  $("oordeel").replaceChildren();
+
+  const mislukt = rapport.stappen.filter((s) => s.status === "fout").length + rapport.modellen.filter((m) => !m.ok).length;
+  const werkt = !bericht.fataal && mislukt === 0;
+  oordeelRij("Python en bibliotheken", bericht.fataal ? "kon niet starten" : mislukt ? mislukt + " onderdeel(en) mislukt" : "alles werkt",
+             werkt ? "goed" : bericht.fataal ? "slecht" : "matig", "geen fouten");
+  if (!bericht.fataal) {
+    const laden = rapport.laadSeconden;
+    oordeelRij("Laadtijd tot eerste berekening", getal(laden) + " s", trap(laden, 60, 180), "goed <= 60 s, matig <= 180 s");
+    const losse = rapport.modellen.filter((m) => m.ok && m.id !== "backtest");
+    if (losse.length) {
+      const traagste = losse.reduce((a, b) => a.seconden > b.seconden ? a : b);
+      oordeelRij("Traagste enkele modelfit", getal(traagste.seconden, 2) + " s (" + traagste.naam + ")", trap(traagste.seconden, 5, 20), "goed <= 5 s, matig <= 20 s");
+    }
+    const week = losse.filter((m) => m.id.startsWith("week_"));
+    if (week.length) {
+      const minuten = week.reduce((s, m) => s + m.seconden, 0) * 12 * 20 / 60;
+      rapport.schattingVolledigeBacktestMinuten = minuten;
+      oordeelRij("Schatting: " + week.length + " weekmodellen x 20 wachtrijen x 12 startmomenten", getal(minuten) + " min",
+                 trap(minuten, 10, 60), "goed <= 10 min, matig <= 60 min; zonder tuning");
+    }
+    oordeelRij("Scherm blijft bedienbaar", "grootste hapering " + rapport.maxSchermVertragingMs + " ms" + (wasVerborgen ? " (onbetrouwbaar: tabblad was verborgen)" : ""),
+               wasVerborgen ? "matig" : trap(maxVertraging, 200, 1000), "goed <= 200 ms, matig <= 1000 ms");
+  }
+  $("oordeelblok").hidden = false;
+  if (bericht.netwerk) {
+    $("netwerk").textContent = "Gedownload/gelezen: " + getal(bericht.netwerk.grootteMB) + " MB, waarvan " + getal(bericht.netwerk.overgehaaldMB) +
+      " MB over het netwerk (rest uit cache). Geheugen Python: " + (bericht.geheugenMB ? Math.round(bericht.geheugenMB) + " MB" : "onbekend") + ".";
+  }
+  delete rapport.t0;
+  $("rapport").value = JSON.stringify(rapport, null, 1);
+  $("rapportblok").hidden = false;
+  $("status").textContent = "Klaar in " + getal(rapport.totaalSeconden) + " s." +
+    (wasVerborgen ? " Let op: het tabblad was (even) niet zichtbaar, waardoor alle tijden ongunstiger kunnen zijn. Herlaad en meet opnieuw." : "");
+}
+
+$("start").onclick = () => {
+  $("start").disabled = true;
+  rapport.gestart = new Date().toISOString(); rapport.t0 = performance.now();
+  rapport.omgeving = { browser: navigator.userAgent, kernen: navigator.hardwareConcurrency, geheugenGB: navigator.deviceMemory || null, geopendVia: location.protocol };
+  $("status").textContent = "Bezig met laden. De eerste keer kan dit enkele minuten duren. Houd dit tabblad zichtbaar.";
+  wasVerborgen = document.hidden;
+  document.addEventListener("visibilitychange", () => { if (document.hidden) wasVerborgen = true; });
+  let vorige = performance.now();
+  hartslag = setInterval(() => { const nu = performance.now(); maxVertraging = Math.max(maxVertraging, nu - vorige - 100); vorige = nu; }, 100);
+
+  let worker;
+  const mislukt = (tekst) => {
+    rapport.stappen.push({naam:"Achtergrondproces (Web Worker)", status:"fout", detail:tekst});
+    rij("stappen", [["Achtergrondproces (Web Worker)"], [""], ["MISLUKT: " + tekst, "slecht"]]);
+    afronden({fataal:true});
+  };
+  try {
+    // data:-URL, omdat een module-worker uit een blob niet start als dit bestand via file:// is geopend.
+    worker = new Worker("data:text/javascript;charset=utf-8," + encodeURIComponent($("workercode").textContent), {type:"module"});
+  } catch (e) { return mislukt(String(e)); }
+  worker.onerror = (e) => mislukt(e.message || "kon niet starten (mogelijk geblokkeerd door beleid)");
+  worker.onmessage = ({data: b}) => {
+    bewaak();
+    if (b.type === "stap") {
+      const id = "s-" + b.naam;
+      rij("stappen", [[b.naam], [sec(b.sec), "num"], b.status === "bezig" ? ["bezig...", "zacht"] : b.status === "ok" ? [b.detail || "ok", "goed"] : ["MISLUKT: " + b.detail, "slecht"]], id);
+      if (b.status !== "bezig") rapport.stappen.push({naam:b.naam, status:b.status, seconden:b.sec, detail:b.detail});
+    } else if (b.type === "geladen") {
+      rapport.versies = b.versies;
+      rapport.laadSeconden = (performance.now() - rapport.t0) / 1000;
+      $("status").textContent = "Geladen. Bezig met rekenen.";
+    } else if (b.type === "bezig") {
+      rij("modellen", [[b.taak.niveau], [b.taak.naam], ["bezig...", "zacht"], [""], [""]], "m-" + b.taak.id);
+    } else if (b.type === "model") {
+      const r = b.resultaat;
+      rapport.modellen.push({...r, niveau:b.taak.niveau, naam:b.taak.naam});
+      const extra = r.id === "backtest" && r.ok ? r.fits + " fits" : r.ok ? r.n_train + " / " + r.horizon : "";
+      const fout = r.id === "backtest" && r.ok ? Object.entries(r.wape_per_model).map(([n, w]) => n + " " + getal(w) + "%").join("; ") : r.ok ? getal(r.wape) + "%" : "";
+      rij("modellen", [[b.taak.niveau], [b.taak.naam + (r.ok ? (r.convergentiewaarschuwing ? " (convergentiewaarschuwing)" : "") : " - MISLUKT: " + r.fout), r.ok ? "" : "slecht"],
+        [sec(r.seconden), "num"], [extra, "num"], [fout, "num"]], "m-" + b.taak.id);
+    } else if (b.type === "klaar") {
+      afronden(b); worker.terminate();
+    }
+  };
+  bewaak();
+  worker.postMessage({ bronnen: JSON.parse($("bronnen").textContent) });
+};
+
+$("opnieuw").onclick = () => location.reload();
+$("kopieer").onclick = async () => {
+  try { await navigator.clipboard.writeText($("rapport").value); $("gekopieerd").textContent = "Gekopieerd."; }
+  catch { $("rapport").select(); $("gekopieerd").textContent = "Geselecteerd: druk op Ctrl+C."; }
+};
+</script>
+</body>
+</html>
