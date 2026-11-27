@@ -34,7 +34,16 @@ textarea { width:100%; height:220px; margin-top:10px; font:12px/1.4 Consolas, mo
   <h1>Haalbaarheidstest WFM Forecasting</h1>
   <p class="zacht">Stap 0. Python draait volledig in deze browser. Er wordt niets geüpload of opgeslagen op een server.
   De browser haalt wel bibliotheken op van <code>cdn.jsdelivr.net</code>, <code>pypi.org</code> en <code>files.pythonhosted.org</code>.</p>
-  <p><button id="start">Start test</button> <span id="status" class="zacht" role="status"></span></p>
+  <p><button id="snel" class="tweede">Snelle snelheidscheck</button> <button id="start">Start volledige test</button> <span id="status" class="zacht" role="status"></span></p>
+
+  <section id="snelblok" hidden>
+    <h2>Snelle snelheidscheck</h2>
+    <table><thead><tr><th>Onderdeel</th><th class="num">Dit apparaat</th><th class="num">Ontwikkelcomputer</th><th class="num">Keer trager</th></tr></thead><tbody id="snelheid"></tbody></table>
+    <p id="duiding"></p>
+    <p class="zacht">Miljoenen rekenstappen per seconde met een kleine rekenlus. Downloadt niets. Dit is een aanwijzing, geen bewijs: geheugen, virusscanner en netwerk meet deze check niet.</p>
+    <button id="snelkopieer">Kopieer resultaat</button> <span id="snelgekopieerd" class="zacht"></span>
+    <textarea id="snelrapport" readonly style="height:110px"></textarea>
+  </section>
 
   <section id="oordeelblok" hidden>
     <h2>Oordeel</h2>
@@ -62,6 +71,32 @@ textarea { width:100%; height:220px; margin-top:10px; font:12px/1.4 Consolas, mo
 </main>
 
 <script type="application/json" id="bronnen">{"__init__.py": "\"\"\"wfm_core: rekenkern zonder browser- of webafhankelijkheden (draait in Pyodide en op een server).\"\"\"\n\n__version__ = \"0.0.1\"\n", "benchmark.py": "\"\"\"Haalbaarheidstest (stap 0): echte modelfits op synthetische data, met tijdmeting.\n\nDe modellen hebben vaste, eenvoudige instellingen. Dit meet snelheid en werking,\nniet welk model het beste is.\n\"\"\"\nimport time\nimport warnings\n\nimport numpy as np\nimport pandas as pd\n\nfrom . import synthetic\n\nWEEK_H = 78  # 18 maanden\n\n\n# ---------------------------------------------------------------- hulpfuncties\ndef wape(werkelijk, forecast):\n    return float(np.abs(werkelijk - forecast).sum() / np.abs(werkelijk).sum() * 100)\n\n\ndef fourier(t, periode, k):\n    return np.column_stack([f(2 * np.pi * i * t / periode) for i in range(1, k + 1) for f in (np.sin, np.cos)])\n\n\ndef kenmerken(idx, t, intraday=False):\n    \"\"\"Alleen kenmerken die voor de toekomst bekend zijn (kalender en tijd), dus geen datalek.\"\"\"\n    doy = idx.dayofyear.to_numpy()\n    kolommen = [t, np.sin(2 * np.pi * doy / 365.25), np.cos(2 * np.pi * doy / 365.25), idx.month.to_numpy()]\n    if intraday:\n        kolommen += [idx.weekday.to_numpy(), idx.hour.to_numpy() * 2 + idx.minute.to_numpy() // 30]\n    return np.column_stack(kolommen).astype(float)\n\n\n# ---------------------------------------------------------------- modellen: f(train, test_index) -> forecast\ndef seizoens_naief(m):\n    def f(train, idx):\n        y = train.to_numpy()\n        return np.array([y[len(y) - m + i % m] for i in range(len(idx))])\n    return f\n\n\ndef ets(m, seizoen):\n    def f(train, idx):\n        from statsmodels.tsa.holtwinters import ExponentialSmoothing\n        model = ExponentialSmoothing(train.to_numpy(), trend=\"add\", damped_trend=True, seasonal=seizoen,\n                                     seasonal_periods=m, initialization_method=\"estimated\")\n        return np.asarray(model.fit().forecast(len(idx)))\n    return f\n\n\ndef arima_fourier(train, idx):\n    from statsmodels.tsa.arima.model import ARIMA\n    n, h = len(train), len(idx)\n    t = np.arange(n + h)\n    x = np.column_stack([t / 52.18, fourier(t, 52.18, 4)])\n    fit = ARIMA(train.to_numpy(), exog=x[:n], order=(1, 0, 1), trend=\"c\").fit()\n    return np.asarray(fit.forecast(h, exog=x[n:]))\n\n\ndef sarima_dag(train, idx):\n    from statsmodels.tsa.statespace.sarimax import SARIMAX\n    fit = SARIMAX(train.to_numpy(), order=(1, 0, 1), seasonal_order=(0, 1, 1, 7)).fit(disp=False)\n    return np.asarray(fit.forecast(len(idx)))\n\n\ndef boosting(soort, intraday=False):\n    def f(train, idx):\n        n = len(train)\n        x_train = kenmerken(train.index, np.arange(n), intraday)\n        x_test = kenmerken(idx, np.arange(n, n + len(idx)), intraday)\n        if soort == \"sklearn\":\n            from sklearn.ensemble import HistGradientBoostingRegressor\n            model = HistGradientBoostingRegressor(max_iter=200, learning_rate=0.05, random_state=0)\n        elif soort == \"lightgbm\":\n            from lightgbm import LGBMRegressor\n            model = LGBMRegressor(n_estimators=200, learning_rate=0.05, random_state=0, n_jobs=1, verbose=-1)\n        else:\n            from xgboost import XGBRegressor\n            model = XGBRegressor(n_estimators=200, learning_rate=0.05, max_depth=5, random_state=0, n_jobs=1)\n        model.fit(x_train, train.to_numpy())\n        return np.asarray(model.predict(x_test))\n    return f\n\n\ndef dag_maal_profiel(train, idx):\n    \"\"\"Intervalforecast als dagforecast (laatste 8 gelijke weekdagen) x intradagprofiel per weekdag.\"\"\"\n    s = synthetic.SLOTS_PER_DAG\n    dag = train.resample(\"D\").sum()\n    matrix = train.to_numpy().reshape(-1, s)\n    dagen = idx.normalize().unique()\n    uit = []\n    for d in dagen:\n        gelijk = np.where(dag.index.weekday == d.weekday())[0][-8:]\n        totaal = matrix[gelijk].sum()\n        profiel = matrix[gelijk].sum(axis=0) / totaal if totaal else np.zeros(s)\n        uit.append(profiel * totaal / len(gelijk))\n    return np.concatenate(uit)\n\n\n# ---------------------------------------------------------------- reeksen\ndef _week():\n    y = synthetic.weekvolume()\n    return y[:-WEEK_H], y[-WEEK_H:]\n\n\ndef _dag():\n    y = synthetic.dagvolume(weken=208)\n    return y[:-91], y[-91:]\n\n\ndef _interval():\n    y = synthetic.intervalvolume()\n    n = 28 * synthetic.SLOTS_PER_DAG\n    return y[:-n], y[-n:]\n\n\nTAKEN = {\n    # id: (niveau, naam, reeks, model)\n    \"week_snaief\": (\"Week (18 mnd vooruit)\", \"Seasonal Naive\", _week, seizoens_naief(52)),\n    \"week_ets\": (\"Week (18 mnd vooruit)\", \"ETS Holt-Winters\", _week, ets(52, \"add\")),\n    \"week_arima\": (\"Week (18 mnd vooruit)\", \"ARIMA + Fourier\", _week, arima_fourier),\n    \"week_hgb\": (\"Week (18 mnd vooruit)\", \"Gradient boosting (scikit-learn)\", _week, boosting(\"sklearn\")),\n    \"week_lgbm\": (\"Week (18 mnd vooruit)\", \"LightGBM\", _week, boosting(\"lightgbm\")),\n    \"week_xgb\": (\"Week (18 mnd vooruit)\", \"XGBoost\", _week, boosting(\"xgboost\")),\n    \"dag_ets\": (\"Dag (13 weken vooruit)\", \"ETS Holt-Winters\", _dag, ets(7, \"add\")),\n    \"dag_sarima\": (\"Dag (13 weken vooruit)\", \"SARIMA(1,0,1)(0,1,1)7\", _dag, sarima_dag),\n    \"int_profiel\": (\"Interval (4 weken vooruit)\", \"Dagforecast x profiel\", _interval, dag_maal_profiel),\n    \"int_lgbm\": (\"Interval (4 weken vooruit)\", \"LightGBM\", _interval, boosting(\"lightgbm\", intraday=True)),\n    \"int_xgb\": (\"Interval (4 weken vooruit)\", \"XGBoost\", _interval, boosting(\"xgboost\", intraday=True)),\n}\n\nBACKTEST_MODELLEN = [\"week_snaief\", \"week_ets\", \"week_arima\"]\n\n\ndef takenlijst():\n    lijst = [{\"id\": k, \"niveau\": v[0], \"naam\": v[1]} for k, v in TAKEN.items()]\n    lijst.append({\"id\": \"backtest\", \"niveau\": \"Week (rolling backtest)\", \"naam\": \"3 modellen x 8 startmomenten\"})\n    return lijst\n\n\ndef _fit(model, train, test):\n    with warnings.catch_warnings(record=True) as gevangen:\n        warnings.simplefilter(\"always\")\n        start = time.perf_counter()\n        forecast = np.maximum(model(train, test.index), 0)\n        duur = time.perf_counter() - start\n    if len(forecast) != len(test) or not np.isfinite(forecast).all():\n        raise ValueError(\"model gaf een onbruikbare forecast\")\n    convergentie = any(\"Convergence\" in w.category.__name__ for w in gevangen)\n    return forecast, duur, convergentie\n\n\ndef _backtest(startmomenten=8, stap=4, h=52):\n    \"\"\"Rolling origin: elk startmoment traint alleen op data van voor dat moment.\"\"\"\n    y = synthetic.weekvolume()\n    resultaten = {k: [] for k in BACKTEST_MODELLEN}\n    start = time.perf_counter()\n    for i in range(startmomenten):\n        einde = len(y) - h - (startmomenten - 1 - i) * stap\n        train, test = y[:einde], y[einde:einde + h]\n        assert train.index[-1] < test.index[0]\n        for k in BACKTEST_MODELLEN:\n            forecast, _, _ = _fit(TAKEN[k][3], train, test)\n            resultaten[k].append(wape(test.to_numpy(), forecast))\n    duur = time.perf_counter() - start\n    fits = startmomenten * len(BACKTEST_MODELLEN)\n    return {\"seconden\": duur, \"fits\": fits, \"seconden_per_fit\": duur / fits, \"horizon\": h,\n            \"wape_per_model\": {TAKEN[k][1]: float(np.mean(v)) for k, v in resultaten.items()}}\n\n\ndef voer_uit(taak_id):\n    \"\"\"Voer een taak uit en geef een JSON-geschikt resultaat. Fouten komen terug als tekst.\"\"\"\n    try:\n        if taak_id == \"backtest\":\n            return {\"id\": taak_id, \"ok\": True, **_backtest()}\n        _, _, reeks, model = TAKEN[taak_id]\n        train, test = reeks()\n        forecast, duur, convergentie = _fit(model, train, test)\n        return {\"id\": taak_id, \"ok\": True, \"seconden\": duur, \"n_train\": len(train), \"horizon\": len(test),\n                \"wape\": wape(test.to_numpy(), forecast), \"forecast_som\": float(forecast.sum()),\n                \"convergentiewaarschuwing\": convergentie}\n    except Exception as fout:  # een mislukte taak mag de rest niet stoppen\n        return {\"id\": taak_id, \"ok\": False, \"fout\": f\"{type(fout).__name__}: {fout}\"}\n\n\ndef versies():\n    import importlib\n    import platform\n    uit = {\"python\": platform.python_version()}\n    for naam in (\"numpy\", \"pandas\", \"scipy\", \"statsmodels\", \"sklearn\", \"lightgbm\", \"xgboost\",\n                 \"pydantic\", \"holidays\", \"openpyxl\"):\n        try:\n            uit[naam] = importlib.import_module(naam).__version__\n        except Exception as fout:\n            uit[naam] = f\"niet beschikbaar ({type(fout).__name__})\"\n    return uit\n", "synthetic.py": "\"\"\"SYNTHETISCHE testdata. Verzonnen patronen, geen echte contactcenterdata.\"\"\"\nimport numpy as np\nimport pandas as pd\n\nWEEKDAGPROFIEL = np.array([1.30, 1.10, 1.00, 0.95, 0.90, 0.25, 0.0])  # ma t/m zo, zondag dicht\nSLOTS_PER_DAG = 20  # halve uren van 08:00 tot 18:00\n\n\ndef dagvolume(weken=261, seed=42, start=\"2021-01-04\"):\n    rng = np.random.default_rng(seed)\n    idx = pd.date_range(start, periods=weken * 7, freq=\"D\")\n    jaren = np.arange(len(idx)) / 365.25\n    seizoen = 1 + 0.12 * np.cos(2 * np.pi * (idx.dayofyear.to_numpy() - 15) / 365.25)\n    trend = 1 - 0.03 * jaren\n    ruis = rng.lognormal(0, 0.07, len(idx))\n    waarde = 1200 * WEEKDAGPROFIEL[idx.weekday] * seizoen * trend * ruis\n    dicht = ((idx.month == 1) & (idx.day == 1)) | ((idx.month == 12) & idx.day.isin([25, 26]))\n    waarde[dicht] = 0\n    return pd.Series(np.round(waarde), index=idx, name=\"volume\")\n\n\ndef weekvolume(weken=261, seed=42):\n    return dagvolume(weken, seed).resample(\"W-MON\", label=\"left\", closed=\"left\").sum()\n\n\ndef intervalvolume(weken=104, seed=7):\n    \"\"\"Halfuurwaarden: dagvolume verdeeld met een profiel met ochtend- en middagpiek, plus Poisson-ruis.\"\"\"\n    rng = np.random.default_rng(seed)\n    dag = dagvolume(weken, seed)\n    x = np.arange(SLOTS_PER_DAG)\n    profiel = np.exp(-((x - 4) ** 2) / 18) + 0.8 * np.exp(-((x - 13) ** 2) / 14) + 0.25\n    profiel /= profiel.sum()\n    verwacht = np.outer(dag.to_numpy(), profiel).ravel()\n    tijden = dag.index.repeat(SLOTS_PER_DAG) + pd.to_timedelta(np.tile(8 * 60 + 30 * x, len(dag)), unit=\"min\")\n    return pd.Series(rng.poisson(verwacht).astype(float), index=tijden, name=\"volume\")\n"}</script>
+
+<script type="text/js-worker" id="snelcode">
+// Dezelfde rekenlus in JavaScript en in een handgeschreven WebAssembly-module van enkele tientallen bytes.
+const lusJS = (n) => { let a = 0; for (let i = 0; i < n; i++) a = (Math.imul(a, 31) + i) | 0; return a; };
+const romp = [1,2,0x7f, 0x02,0x40,0x03,0x40, 0x20,1,0x20,0,0x4e,0x0d,1, 0x20,2,0x41,31,0x6c,0x20,1,0x6a,0x21,2,
+  0x20,1,0x41,1,0x6a,0x21,1, 0x0c,0, 0x0b,0x0b, 0x20,2, 0x0b];
+const wasmBytes = new Uint8Array([0,97,115,109,1,0,0,0, 1,6,1,0x60,1,0x7f,1,0x7f, 3,2,1,0, 7,5,1,1,102,0,0,
+  10, romp.length + 2, 1, romp.length, ...romp]);
+let som = 0;
+function meet(lus, ms = 1200) {
+  const stap = 200000, begin = performance.now();
+  let rondes = 0;
+  do { som ^= lus(stap); rondes++; } while (performance.now() - begin < ms);
+  return rondes * stap / 1e6 / ((performance.now() - begin) / 1000);
+}
+self.onmessage = () => {
+  const uit = { js: meet(lusJS), wasm: null };
+  try {
+    const lusWasm = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes)).exports.f;
+    if (lusWasm(1000) !== lusJS(1000)) throw new Error("onjuiste uitkomst");
+    uit.wasm = meet(lusWasm);
+  } catch (e) { uit.wasmFout = String(e && e.message || e).slice(0, 200); }
+  uit.controle = som;
+  self.postMessage(uit);
+};
+</script>
 
 <script type="text/js-worker" id="workercode">
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
@@ -198,14 +233,69 @@ function afronden(bericht) {
       " MB over het netwerk (rest uit cache). Geheugen Python: " + (bericht.geheugenMB ? Math.round(bericht.geheugenMB) + " MB" : "onbekend") + ".";
   }
   delete rapport.t0;
+  $("snel").disabled = false;
   $("rapport").value = JSON.stringify(rapport, null, 1);
   $("rapportblok").hidden = false;
   $("status").textContent = "Klaar in " + getal(rapport.totaalSeconden) + " s." +
     (wasVerborgen ? " Let op: het tabblad was (even) niet zichtbaar, waardoor alle tijden ongunstiger kunnen zijn. Herlaad en meet opnieuw." : "");
 }
 
+// Referentie: miljoenen stappen per seconde op de ontwikkelcomputer (zichtbaar tabblad, op accu, 27-11-2026, 3 metingen).
+const REFERENTIE = { js: 320, wasm: 740 };
+
+async function netstroom() {
+  try { return (await navigator.getBattery()).charging; } catch { return null; }
+}
+
+function duiding(js, wasm) {
+  if (wasm == null) return "WebAssembly werkt niet in deze browser. Dan kan de volledige test hier niet draaien; mogelijk is het door beleid uitgeschakeld.";
+  if (js >= 8 && wasm >= 8) return "JavaScript en WebAssembly zijn allebei extreem traag. Dat past bij een browser zonder JIT-compilatie (zoals verbeterde beveiliging) of bij zeer zwaar afknijpen.";
+  if (wasm >= 8 && wasm / js >= 3) return "Vooral WebAssembly is traag. Dat past bij uitvoering in een interpreter, bijvoorbeeld door verbeterde beveiliging.";
+  if (Math.max(js, wasm) >= 2) return "De browser rekent over de hele linie trager. Dat past bij energiebesparing, accustand, afknijpen of een drukke computer.";
+  return "De pure rekensnelheid is ongeveer normaal. Is de volledige test toch traag, dan ligt dat waarschijnlijk elders (geheugen, virusscanner of netwerk).";
+}
+
+$("snel").onclick = () => {
+  $("snel").disabled = $("start").disabled = true;
+  $("status").textContent = "Snelheid meten, enkele seconden. Houd dit tabblad zichtbaar.";
+  let verborgen = document.hidden;
+  const let_op = () => { if (document.hidden) verborgen = true; };
+  document.addEventListener("visibilitychange", let_op);
+  const klaar = (tekst) => {
+    document.removeEventListener("visibilitychange", let_op);
+    $("snel").disabled = false;
+    $("start").disabled = !!rapport.gestart;
+    $("status").textContent = tekst;
+  };
+  const worker = new Worker("data:text/javascript;charset=utf-8," + encodeURIComponent($("snelcode").textContent), {type:"module"});
+  worker.onerror = (e) => { worker.terminate(); klaar("Snelheidscheck mislukt: " + (e.message || "achtergrondproces kon niet starten")); };
+  worker.onmessage = async ({data}) => {
+    worker.terminate();
+    const factor = (soort) => data[soort] && REFERENTIE[soort] ? REFERENTIE[soort] / data[soort] : null;
+    const tekst = (x) => x == null ? "-" : getal(x, x < 10 ? 1 : 0);
+    $("snelheid").replaceChildren();
+    for (const [soort, naam] of [["js", "JavaScript"], ["wasm", "WebAssembly (waar Python op draait)"]]) {
+      rij("snelheid", [[naam], [data[soort] == null ? "werkt niet" : tekst(data[soort]), "num"], [tekst(REFERENTIE[soort]), "num"], [tekst(factor(soort)), "num"]]);
+    }
+    const uitleg = factor("js") == null ? "Geen referentie beschikbaar." : duiding(factor("js"), factor("wasm"));
+    $("duiding").textContent = uitleg + (verborgen ? " Let op: het tabblad was niet steeds zichtbaar, meet opnieuw." : "");
+    $("snelrapport").value = JSON.stringify({ gemeten:new Date().toISOString(), browser:navigator.userAgent, kernen:navigator.hardwareConcurrency,
+      netstroom: await netstroom(), tabWasVerborgen:verborgen, js:data.js, wasm:data.wasm, wasmFout:data.wasmFout,
+      keerTrager:{ js:factor("js"), wasm:factor("wasm") }, duiding:uitleg });
+    $("snelblok").hidden = false;
+    klaar("Snelheidscheck klaar.");
+  };
+  worker.postMessage("start");
+};
+
+$("snelkopieer").onclick = async () => {
+  try { await navigator.clipboard.writeText($("snelrapport").value); $("snelgekopieerd").textContent = "Gekopieerd."; }
+  catch { $("snelrapport").select(); $("snelgekopieerd").textContent = "Geselecteerd: druk op Ctrl+C."; }
+};
+
 $("start").onclick = () => {
-  $("start").disabled = true;
+  $("start").disabled = $("snel").disabled = true;
+  netstroom().then((n) => { rapport.omgeving.netstroom = n; });
   rapport.gestart = new Date().toISOString(); rapport.t0 = performance.now();
   rapport.omgeving = { browser: navigator.userAgent, kernen: navigator.hardwareConcurrency, geheugenGB: navigator.deviceMemory || null, geopendVia: location.protocol };
   $("status").textContent = "Bezig met laden. De eerste keer kan dit enkele minuten duren. Houd dit tabblad zichtbaar.";
