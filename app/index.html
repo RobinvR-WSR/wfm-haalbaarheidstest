@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<!-- De pagina mag alleen verbinden met de drie servers waar de bibliotheken vandaan komen. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob: https://cdn.jsdelivr.net; worker-src data: blob:; style-src 'unsafe-inline'; img-src data:; connect-src https://cdn.jsdelivr.net https://pypi.org https://files.pythonhosted.org; form-action 'none'; base-uri 'none'">
+<title>WFM Forecasting: data</title>
+<link rel="icon" href="data:,">
+<style>
+:root { --bg:#f6f7f9; --vlak:#fff; --tekst:#17202a; --zacht:#5d6b7a; --lijn:#dde2e8; --raster:#e9ecf0; --accent:#1f5fbf; --reeks:#2a78d6; --fout:#b3261e; --waarschuwing:#9a6200; --info:#4a5a6c; }
+@media (prefers-color-scheme: dark) { :root { --bg:#12161c; --vlak:#1b212a; --tekst:#e7ebf0; --zacht:#9aa7b6; --lijn:#2d3641; --raster:#262e38; --accent:#6ea3f0; --reeks:#3987e5; --fout:#f2867e; --waarschuwing:#e0ac4d; --info:#9aa7b6; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--tekst); font:15px/1.5 "Segoe UI", system-ui, sans-serif; }
+main { max-width:1100px; margin:0 auto; padding:24px 16px 60px; }
+h1 { font-size:1.5rem; margin:0 0 4px; } h2 { font-size:1.1rem; margin:0 0 10px; } h3 { font-size:.95rem; margin:14px 0 6px; }
+section { background:var(--vlak); border:1px solid var(--lijn); border-radius:8px; padding:16px; margin-top:16px; }
+.schuif { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; font-size:.9rem; }
+th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--lijn); white-space:nowrap; }
+th { color:var(--zacht); font-weight:600; }
+.num { text-align:right; font-variant-numeric:tabular-nums; }
+.zacht { color:var(--zacht); font-size:.9rem; }
+button, select, input { font:inherit; }
+button { padding:7px 14px; border-radius:6px; border:1px solid var(--accent); background:transparent; color:var(--accent); cursor:pointer; }
+button:disabled { opacity:.5; cursor:default; }
+select { background:var(--vlak); color:var(--tekst); border:1px solid var(--lijn); border-radius:6px; padding:4px 8px; }
+.rij { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+details.bevinding { border-bottom:1px solid var(--lijn); padding:7px 0; }
+details.bevinding summary { cursor:pointer; }
+details.bevinding p { margin:6px 0; }
+details.bevinding ul { margin:4px 0; padding-left:20px; font-size:.88rem; columns:260px; }
+.ernst { display:inline-block; min-width:118px; font-weight:700; font-size:.82rem; }
+.fout { color:var(--fout); } .waarschuwing { color:var(--waarschuwing); } .info { color:var(--info); }
+.grafieken { display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:14px; }
+figure { margin:0; position:relative; }
+figcaption { font-size:.85rem; color:var(--zacht); margin-bottom:2px; }
+svg { width:100%; height:auto; display:block; touch-action:none; }
+svg text { fill:var(--zacht); font-size:11px; }
+.tip { position:absolute; pointer-events:none; background:var(--vlak); border:1px solid var(--lijn); border-radius:6px; padding:3px 8px; font-size:.82rem; white-space:nowrap; transform:translate(-50%, -110%); }
+textarea { width:100%; height:200px; margin-top:10px; font:12px/1.4 Consolas, monospace; background:var(--bg); color:var(--tekst); border:1px solid var(--lijn); border-radius:6px; padding:8px; }
+[hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>WFM Forecasting: data importeren en controleren</h1>
+  <p class="zacht">Stap 1. Je bestand wordt alleen in deze browser verwerkt en niet verzonden of opgeslagen. Sluit je het tabblad, dan is het weg.
+  De pagina haalt wel bibliotheken op bij <code>cdn.jsdelivr.net</code>, <code>pypi.org</code> en <code>files.pythonhosted.org</code> en mag met niets anders verbinden.</p>
+
+  <section>
+    <div class="rij">
+      <label>Bestand (.xlsx of .csv): <input type="file" id="bestand" accept=".xlsx,.xlsm,.csv,.txt"></label>
+      <button id="voorbeeld">Synthetisch voorbeeld met ingebouwde fouten</button>
+    </div>
+    <p class="zacht">Kolommen: <code>Datum en tijd</code>, <code>Calls Offered</code>, <code>Calls Answered</code>, <code>Calls Average Handling Time</code> (seconden). Elk Excel-blad is een wachtrij.</p>
+    <p id="status" role="status">Python wordt geladen...</p>
+  </section>
+
+  <div id="uitkomst" hidden>
+    <section class="schuif">
+      <h2 id="titel">Overzicht per wachtrij</h2>
+      <table><thead><tr><th>Wachtrij</th><th>Periode</th><th class="num">Jaren</th><th class="num">Open dagen</th><th class="num">Interval</th><th class="num">Aangeboden</th><th class="num">Verloren</th><th class="num">AHT</th></tr></thead><tbody id="overzicht"></tbody></table>
+    </section>
+    <section>
+      <h2>Bevindingen</h2>
+      <div class="rij"><label>Wachtrij: <select id="filter"></select></label> <span id="telling" class="zacht"></span></div>
+      <div id="bevindingen"></div>
+    </section>
+    <section>
+      <h2>Verloop per maand</h2>
+      <p class="zacht">Onvolledige maanden aan begin of eind zijn weggelaten. Elke grafiek heeft een eigen schaal vanaf nul.</p>
+      <div id="grafieken"></div>
+      <details><summary>Als tabel</summary><div class="schuif"><table><thead><tr><th>Wachtrij</th><th>Maand</th><th class="num">Aanbod</th><th class="num">Open dagen</th><th class="num">Per dag</th><th class="num">Verloren</th><th class="num">AHT</th></tr></thead><tbody id="maanden"></tbody></table></div></details>
+    </section>
+    <section>
+      <h2>Rapport als tekst</h2>
+      <p class="zacht">Bevat totalen en datums uit je bestand. Deel het alleen als dat mag.</p>
+      <button id="kopieer">Kopieer rapport</button> <span id="gekopieerd" class="zacht"></span>
+      <textarea id="rapport" readonly></textarea>
+    </section>
+  </div>
+</main>
+
+<script type="application/json" id="bronnen">{"__init__.py": "\"\"\"wfm_core: rekenkern zonder browser- of webafhankelijkheden (draait in Pyodide en op een server).\"\"\"\n\n__version__ = \"0.0.1\"\n", "kalender.py": "\"\"\"Nederlandse feestdagen. Eigen berekening, zodat browser en server hetzelfde doen zonder extra pakket.\"\"\"\nfrom datetime import date, timedelta\n\n\ndef pasen(jaar):\n    a = jaar % 19\n    b, c = divmod(jaar, 100)\n    d, e = divmod(b, 4)\n    g = (b - (b + 8) // 25 + 1) // 3\n    h = (19 * a + b - d - g + 15) % 30\n    i, k = divmod(c, 4)\n    l = (32 + 2 * e + 2 * i - h - k) % 7\n    m = (a + 11 * h + 22 * l) // 451\n    maand, dag = divmod(h + l - 7 * m + 114, 31)\n    return date(jaar, maand, dag + 1)\n\n\ndef feestdagen(jaar):\n    \"\"\"Datum -> naam. Bevat ook dagen die niet elke werkgever vrij geeft (Goede Vrijdag, 5 mei).\"\"\"\n    p = pasen(jaar)\n    koningsdag = date(jaar, 4, 26) if date(jaar, 4, 27).weekday() == 6 else date(jaar, 4, 27)\n    return {\n        date(jaar, 1, 1): \"Nieuwjaarsdag\",\n        p - timedelta(2): \"Goede Vrijdag\",\n        p: \"Eerste paasdag\",\n        p + timedelta(1): \"Tweede paasdag\",\n        koningsdag: \"Koningsdag\",\n        date(jaar, 5, 5): \"Bevrijdingsdag\",\n        p + timedelta(39): \"Hemelvaartsdag\",\n        p + timedelta(49): \"Eerste pinksterdag\",\n        p + timedelta(50): \"Tweede pinksterdag\",\n        date(jaar, 12, 25): \"Eerste kerstdag\",\n        date(jaar, 12, 26): \"Tweede kerstdag\",\n    }\n\n\ndef feestdagen_tussen(eerste, laatste):\n    uit = {}\n    for jaar in range(eerste.year, laatste.year + 1):\n        uit.update(feestdagen(jaar))\n    return {d: n for d, n in uit.items() if eerste <= d <= laatste}\n", "data.py": "\"\"\"Importeren en controleren van contactdata (interval- of dagniveau).\n\nInvoer: de bytes van een .xlsx- of .csv-bestand. Uitvoer: een tabel met de kolommen\nwachtrij, tijdstip, aangeboden, aangenomen, aht (seconden) en een kwaliteitsrapport\ndat naar JSON kan. Er wordt niets aan de data \"gerepareerd\" zonder dat het rapport het meldt.\n\"\"\"\nimport csv\nimport io\nimport re\nfrom datetime import date, datetime, timedelta\n\nimport numpy as np\nimport pandas as pd\n\nfrom .kalender import feestdagen_tussen\n\nWEEKDAGEN = [\"ma\", \"di\", \"wo\", \"do\", \"vr\", \"za\", \"zo\"]\nKOLOMNAMEN = {\n    \"tijdstip\": [\"datum en tijd\", \"datumtijd\", \"tijdstip\", \"date time\", \"datetime\", \"interval start\", \"datum\"],\n    \"tijd\": [\"tijd\", \"time\"],\n    \"wachtrij\": [\"wachtrij\", \"skill\", \"queue\", \"kanaal\"],\n    \"aangeboden\": [\"calls offered\", \"aangeboden\", \"offered\", \"aanbod\", \"volume\"],\n    \"aangenomen\": [\"calls answered\", \"aangenomen\", \"answered\", \"beantwoord\"],\n    \"aht\": [\"calls average handling time\", \"average handling time\", \"aht\", \"gemiddelde afhandeltijd\"],\n}\nERNST = {\"fout\": 0, \"waarschuwing\": 1, \"info\": 2}\n\n\n# ---------------------------------------------------------------- inlezen\ndef _koppel_kolommen(kop):\n    schoon = [str(k or \"\").strip().lower().replace(\"_\", \" \") for k in kop]\n    uit = {}\n    for doel, namen in KOLOMNAMEN.items():\n        for naam in namen:\n            if naam in schoon and schoon.index(naam) not in uit.values():\n                uit[doel] = schoon.index(naam)\n                break\n    return uit\n\n\ndef _getal(waarde, nederlands=False):\n    \"\"\"Getal, None bij leeg, of een ValueError bij onleesbare tekst.\n\n    Komma mag als decimaalteken. In een bestand met puntkomma's als scheiding (Nederlandse\n    export) is \"1.200\" twaalfhonderd; \"477.31\" blijft een decimaal getal.\n    \"\"\"\n    if waarde is None or (isinstance(waarde, str) and not waarde.strip()):\n        return None\n    if isinstance(waarde, str):\n        tekst = waarde.strip().replace(\" \", \"\")\n        if \",\" in tekst:\n            tekst = tekst.replace(\".\", \"\").replace(\",\", \".\")\n        elif nederlands and re.fullmatch(r\"-?[1-9]\\d{0,2}(\\.\\d{3})+\", tekst):\n            tekst = tekst.replace(\".\", \"\")\n        return float(tekst)\n    return float(waarde)\n\n\ndef _tijdstip(waarde, tijd=None):\n    if isinstance(waarde, datetime):\n        uit = waarde\n    elif isinstance(waarde, date):\n        uit = datetime(waarde.year, waarde.month, waarde.day)\n    else:\n        tekst = str(waarde).strip()\n        for vorm in (\"%Y-%m-%d %H:%M:%S\", \"%Y-%m-%d %H:%M\", \"%Y-%m-%d\", \"%d-%m-%Y %H:%M:%S\",\n                     \"%d-%m-%Y %H:%M\", \"%d-%m-%Y\", \"%d/%m/%Y %H:%M\", \"%d/%m/%Y\"):\n            try:\n                uit = datetime.strptime(tekst, vorm)\n                break\n            except ValueError:\n                continue\n        else:\n            raise ValueError(f\"onleesbare datum: {tekst!r}\")\n    if tijd is not None and str(tijd).strip():\n        if hasattr(tijd, \"hour\"):\n            uit = uit.replace(hour=tijd.hour, minute=tijd.minute)\n        else:\n            uren, minuten = str(tijd).strip().split(\":\")[:2]\n            uit = uit.replace(hour=int(uren), minute=int(minuten))\n    # Excel slaat tijden soms op met een fractie van een seconde verschil.\n    return (uit + timedelta(seconds=30)).replace(second=0, microsecond=0)\n\n\ndef _bladen(inhoud, naam):\n    if naam.lower().endswith((\".xlsx\", \".xlsm\")):\n        import openpyxl\n        boek = openpyxl.load_workbook(io.BytesIO(inhoud), read_only=True, data_only=True)\n        for blad in boek.worksheets:\n            yield blad.title, blad.iter_rows(values_only=True), False\n    elif naam.lower().endswith((\".csv\", \".txt\")):\n        try:\n            tekst = inhoud.decode(\"utf-8-sig\")\n        except UnicodeDecodeError:\n            tekst = inhoud.decode(\"cp1252\")\n        eerste = tekst.split(\"\\n\", 1)[0]\n        scheiding = max(\";,\\t\", key=eerste.count)\n        yield naam.rsplit(\".\", 1)[0], csv.reader(io.StringIO(tekst), delimiter=scheiding), scheiding == \";\"\n    else:\n        raise ValueError(\"Alleen .xlsx, .xlsm en .csv worden ondersteund.\")\n\n\ndef lees_bestand(inhoud, naam):\n    \"\"\"Geeft (tabel, meldingen). Elk Excel-blad is een wachtrij, tenzij er een kolom wachtrij is.\"\"\"\n    records, meldingen = [], []\n    for blad, rijen, nl in _bladen(inhoud, naam):\n        rijen = iter(rijen)\n        kop = next(rijen, None)\n        kolom = _koppel_kolommen(kop or [])\n        ontbreekt = [k for k in (\"tijdstip\", \"aangeboden\") if k not in kolom]\n        if ontbreekt:\n            meldingen.append(bevinding(\"fout\", \"kolommen\", blad, \"Blad overgeslagen: verplichte kolom ontbreekt\",\n                                       1, f\"Niet gevonden: {', '.join(ontbreekt)}. Kop: {list(kop or [])}\"))\n            continue\n        for doel, uitleg in ((\"aangenomen\", \"Verloren oproepen en herhaalbellers zijn dan niet te bepalen.\"),\n                             (\"aht\", \"AHT kan dan niet worden voorspeld.\")):\n            if doel not in kolom:\n                meldingen.append(bevinding(\"waarschuwing\", \"kolom_\" + doel, blad, f\"Geen kolom {doel}\", 1, uitleg))\n        fouten = []\n        for nummer, rij in enumerate(rijen, start=2):\n            haal = lambda k: rij[kolom[k]] if k in kolom and kolom[k] < len(rij) else None\n            if all(v is None or str(v).strip() == \"\" for v in rij):\n                continue\n            try:\n                records.append((\n                    str(haal(\"wachtrij\") or blad).strip(),\n                    _tijdstip(haal(\"tijdstip\"), haal(\"tijd\")),\n                    _getal(haal(\"aangeboden\"), nl),\n                    _getal(haal(\"aangenomen\"), nl),\n                    _getal(haal(\"aht\"), nl),\n                    \"aangenomen\" in kolom,\n                ))\n            except (ValueError, TypeError) as fout:\n                fouten.append(f\"rij {nummer}: {fout}\")\n        if fouten:\n            meldingen.append(bevinding(\"fout\", \"onleesbaar\", blad, \"Onleesbare rijen (niet ge\u00efmporteerd)\",\n                                       len(fouten), \"Controleer datum- en getalnotatie.\", fouten))\n    tabel = pd.DataFrame(records, columns=[\"wachtrij\", \"tijdstip\", \"aangeboden\", \"aangenomen\", \"aht\", \"heeft_aangenomen\"])\n    for k in (\"aangeboden\", \"aangenomen\", \"aht\"):\n        tabel[k] = tabel[k].astype(float)\n    tabel[\"tijdstip\"] = pd.to_datetime(tabel[\"tijdstip\"])\n    return tabel.sort_values([\"wachtrij\", \"tijdstip\"], kind=\"stable\").reset_index(drop=True), meldingen\n\n\n# ---------------------------------------------------------------- hulpfuncties\ndef bevinding(ernst, code, wachtrij, titel, aantal, uitleg, voorbeelden=()):\n    return {\"ernst\": ernst, \"code\": code, \"wachtrij\": wachtrij, \"titel\": titel, \"aantal\": int(aantal),\n            \"uitleg\": uitleg, \"voorbeelden\": [str(v) for v in list(voorbeelden)[:40]]}\n\n\ndef _moment(t):\n    return t.strftime(\"%Y-%m-%d %H:%M\")\n\n\ndef _klok(minuten):\n    return f\"{int(minuten) // 60:02d}:{int(minuten) % 60:02d}\"\n\n\ndef _datum(d):\n    return f\"{WEEKDAGEN[d.weekday()]} {d.isoformat()}\"\n\n\ndef interval_minuten(x):\n    \"\"\"Meest voorkomende stap binnen een dag; 1440 als er alleen dagwaarden zijn.\"\"\"\n    t = x[\"tijdstip\"]\n    stap = t.diff()[t.dt.date == t.dt.date.shift()].dt.total_seconds() / 60\n    stap = stap[stap > 0]\n    return int(stap.mode().iloc[0]) if len(stap) else 1440\n\n\ndef verschuivingen(reeks, venster, drempel, relatief):\n    \"\"\"Blijvende niveauverschuivingen in een maandreeks.\n\n    Vergelijkt het gemiddelde van `venster` maanden ervoor en erna. Aangrenzende kandidaten\n    worden samengevoegd tot de maand met het grootste verschil.\n    \"\"\"\n    w = reeks.dropna()\n    kandidaten = []\n    for i in range(venster, len(w) - venster + 1):\n        voor, na = w.iloc[i - venster:i].median(), w.iloc[i:i + venster].median()\n        verschil = (na / voor - 1) if relatief else (na - voor)\n        if abs(verschil) >= drempel:\n            kandidaten.append((i, voor, na, verschil))\n    groepen = []\n    for k in kandidaten:\n        if groepen and k[0] - groepen[-1][-1][0] <= 2 and np.sign(k[3]) == np.sign(groepen[-1][-1][3]):\n            groepen[-1].append(k)\n        else:\n            groepen.append([k])\n    uit = []\n    for groep in groepen:\n        # onder de grootste verschillen: de maand met de grootste sprong ten opzichte van de maand ervoor\n        top = max(abs(k[3]) for k in groep)\n        i, voor, na, verschil = max((k for k in groep if abs(k[3]) >= 0.8 * top),\n                                    key=lambda k: abs(w.iloc[k[0]] - w.iloc[k[0] - 1]))\n        uit.append({\"maand\": str(w.index[i]), \"voor\": float(voor), \"na\": float(na), \"verschil\": float(verschil)})\n    return uit\n\n\n# ---------------------------------------------------------------- controles per wachtrij\ndef _controleer_waarden(q, x, uit):\n    def meld(ernst, code, titel, masker, uitleg, tekst):\n        if masker.any():\n            uit.append(bevinding(ernst, code, q, titel, masker.sum(), uitleg, (tekst(r) for r in x[masker].itertuples())))\n\n    meld(\"fout\", \"dubbel\", \"Dubbele tijdstippen\", x[\"tijdstip\"].duplicated(),\n         \"Hetzelfde moment staat meer dan eens in de data. Het aanbod telt dan dubbel.\", lambda r: _moment(r.tijdstip))\n    meld(\"fout\", \"negatief\", \"Negatieve waarden\", (x[[\"aangeboden\", \"aangenomen\", \"aht\"]] < 0).any(axis=1),\n         \"Aantallen en AHT kunnen niet negatief zijn.\", lambda r: _moment(r.tijdstip))\n    meld(\"fout\", \"aanbod_leeg\", \"Aanbod leeg\", x[\"aangeboden\"].isna(), \"Zonder aanbod is de regel niet bruikbaar.\",\n         lambda r: _moment(r.tijdstip))\n    meld(\"fout\", \"aangenomen_boven_aanbod\", \"Meer aangenomen dan aangeboden\", x[\"aangenomen\"] > x[\"aangeboden\"],\n         \"Dit kan niet kloppen, of de definities wijken af (bijvoorbeeld doorverbonden gesprekken).\",\n         lambda r: f\"{_moment(r.tijdstip)}: {r.aangenomen:.0f} van {r.aangeboden:.0f}\")\n    meld(\"waarschuwing\", \"niet_geheel\", \"Aantallen met decimalen\",\n         ((x[\"aangeboden\"] % 1).fillna(0) != 0) | ((x[\"aangenomen\"] % 1).fillna(0) != 0),\n         \"Aantallen horen hele getallen te zijn.\", lambda r: _moment(r.tijdstip))\n\n    if not x[\"heeft_aangenomen\"].all():\n        return\n    leeg = x[\"aangenomen\"].isna()\n    if leeg.any():\n        met_nul = (x[\"aangenomen\"] == 0).any()\n        uit.append(bevinding(\"waarschuwing\" if met_nul else \"info\", \"aangenomen_leeg\", q, \"Aangenomen is leeg\", leeg.sum(),\n                             \"Behandeld als 0 aangenomen. \" + (\"Let op: de kolom bevat ook echte nullen, dus leeg kan iets anders betekenen.\"\n                             if met_nul else \"De export bevat nergens een 0, dus leeg betekent vrijwel zeker 0.\")\n                             + f\" Het gaat om {x.loc[leeg, 'aangeboden'].sum():.0f} aangeboden gesprekken.\",\n                             (_moment(t) for t in x.loc[leeg, \"tijdstip\"])))\n\n\ndef _controleer_aht(q, x, uit):\n    aht, aangenomen = x[\"aht\"], x[\"aangenomen\"].fillna(0)\n    if aht.notna().sum() == 0:\n        return\n    if aht.median() < 20:\n        uit.append(bevinding(\"fout\", \"aht_eenheid\", q, \"AHT lijkt niet in seconden\", 1,\n                             f\"De mediaan is {aht.median():.1f}. Waarschijnlijk staat AHT in minuten.\"))\n    zonder = (aangenomen > 0) & aht.isna()\n    if zonder.any():\n        uit.append(bevinding(\"waarschuwing\", \"aht_ontbreekt\", q, \"Wel aangenomen, geen AHT\", zonder.sum(),\n                             \"Deze intervallen tellen niet mee in de gemiddelde AHT.\", (_moment(t) for t in x.loc[zonder, \"tijdstip\"])))\n    los = (aangenomen == 0) & aht.notna() & (aht > 0)\n    if los.any() and x[\"heeft_aangenomen\"].all():\n        uit.append(bevinding(\"waarschuwing\", \"aht_zonder_aangenomen\", q, \"AHT zonder aangenomen gesprekken\", los.sum(),\n                             \"AHT hoort bij aangenomen gesprekken.\", (_moment(t) for t in x.loc[los, \"tijdstip\"])))\n    extreem = (aht < 30) | (aht > 3600)\n    if extreem.any():\n        aandeel = aangenomen[extreem].sum() / max(aangenomen[aht.notna()].sum(), 1) * 100\n        uit.append(bevinding(\"info\", \"aht_extreem\", q, \"AHT korter dan 30 s of langer dan 1 uur\", extreem.sum(),\n                             f\"Betreft {aandeel:.1f}% van de aangenomen gesprekken. Vaak korte afbrekingen of een open gebleven status.\",\n                             (f\"{_moment(r.tijdstip)}: {r.aht:.0f} s\" for r in x[extreem].itertuples())))\n\n\ndef _controleer_tijden(q, x, stap, dagen, uit):\n    if stap >= 1440:\n        return\n    minuten = x[\"tijdstip\"].dt.hour * 60 + x[\"tijdstip\"].dt.minute\n    scheef = minuten % stap != 0\n    if scheef.any():\n        uit.append(bevinding(\"waarschuwing\", \"niet_op_raster\", q, f\"Tijdstippen niet op {stap} minuten\", scheef.sum(),\n                             \"Deze regels passen niet in het intervalraster.\", (_moment(t) for t in x.loc[scheef, \"tijdstip\"])))\n\n    # openingstijd per maand = mediaan van eerste en laatste interval op normale werkdagen\n    normaal = dagen[dagen[\"open\"] & (dagen.index.dayofweek < 5)]\n    per_maand = normaal.groupby(normaal.index.to_period(\"M\"))[[\"eerste\", \"laatste\"]].median()\n    maand = x[\"tijdstip\"].dt.to_period(\"M\")\n    buiten = (minuten < maand.map(per_maand[\"eerste\"]).astype(float) - 30) | (minuten > maand.map(per_maand[\"laatste\"]).astype(float) + 30)\n    if buiten.any():\n        aandeel = x.loc[buiten, \"aangeboden\"].sum() / max(x[\"aangeboden\"].sum(), 1) * 100\n        uit.append(bevinding(\"info\", \"buiten_openingstijd\", q, \"Regels buiten de gebruikelijke openingstijd\", buiten.sum(),\n                             f\"Meer dan 30 minuten voor of na wat in die maand gebruikelijk was. {aandeel:.2f}% van het aanbod.\",\n                             (f\"{_moment(r.tijdstip)}: {r.aangeboden:.0f}\" for r in x[buiten].itertuples())))\n\n    for kant, naam in ((\"laatste\", \"sluitingstijd\"), (\"eerste\", \"openingstijd\")):\n        for v in verschuivingen(per_maand[kant], 3, 45, relatief=False):\n            uit.append(bevinding(\"waarschuwing\", \"openingstijd_wijziging\", q, f\"Wijziging {naam} vanaf {v['maand']}\", 1,\n                                 f\"Het {kant} interval ging van {_klok(v['voor'])} naar {_klok(v['na'])}. \"\n                                 \"Intradagprofielen van voor die datum zijn niet zonder meer bruikbaar.\"))\n\n    verwacht = ((per_maand[\"laatste\"] - per_maand[\"eerste\"]) / stap + 1)\n    binnen = (~buiten).groupby(x[\"tijdstip\"].dt.normalize()).sum().reindex(normaal.index)\n    gevuld = binnen.sum() / verwacht.reindex(normaal.index.to_period(\"M\")).to_numpy().sum() * 100\n    if gevuld < 98:\n        uit.append(bevinding(\"info\", \"lege_intervallen\", q, \"Intervallen zonder regel\", round(100 - gevuld),\n                             f\"Binnen openingstijd heeft {gevuld:.0f}% van de intervallen een regel. Een ontbrekend interval wordt \"\n                             \"straks als 0 aanbod gelezen. Klopt dat niet, dan mist de export data. (Aantal = percentage.)\"))\n\n\ndef _controleer_dagen(q, x, dagen, vrij, uit):\n    eerste, laatste = dagen.index[0], dagen.index[-1]\n    weekend = dagen[dagen.index.dayofweek >= 5]\n    if len(weekend):\n        uit.append(bevinding(\"info\", \"weekend\", q, \"Dagen in het weekend met data\", len(weekend),\n                             f\"Samen {weekend['aangeboden'].sum():.0f} aangeboden.\",\n                             (f\"{_datum(d.date())}: {r.aangeboden:.0f}\" for d, r in weekend.iterrows())))\n\n    werkdagen = pd.date_range(eerste, laatste, freq=\"B\")\n    weg = [d.date() for d in werkdagen.difference(dagen.index)]\n    bekend = [d for d in weg if d in vrij]\n    onbekend = [d for d in weg if d not in vrij]\n    if bekend:\n        uit.append(bevinding(\"info\", \"feestdag_dicht\", q, \"Feestdagen zonder data\", len(bekend), \"Aangenomen: gesloten.\",\n                             (f\"{_datum(d)} ({vrij[d]})\" for d in bekend)))\n    if onbekend:\n        uit.append(bevinding(\"waarschuwing\", \"werkdag_ontbreekt\", q, \"Werkdagen zonder data (geen feestdag)\", len(onbekend),\n                             \"Gesloten, storing of ontbrekende export? Graag bevestigen.\", (_datum(d) for d in onbekend)))\n    rest = dagen[~dagen[\"open\"] & pd.Series([d.date() in vrij for d in dagen.index], index=dagen.index)]\n    if len(rest):\n        uit.append(bevinding(\"info\", \"feestdag_restverkeer\", q, \"Feestdagen met alleen restverkeer\", len(rest),\n                             \"Minder dan 10% van een normale dag. Deze dagen worden als gesloten gezien.\",\n                             (f\"{_datum(d.date())} ({vrij[d.date()]}): {r.aangeboden:.0f}\" for d, r in rest.iterrows())))\n\n    # een afgebroken laatste dag wordt apart gemeld en telt niet mee als rustige dag\n    gebruikelijk = dagen[\"laatste\"].iloc[-21:-1].median() if len(dagen) > 20 else None\n    afgebroken = gebruikelijk is not None and dagen[\"laatste\"].iloc[-1] < gebruikelijk - 45\n\n    laag, hoog = [], []\n    gewoon = dagen[(dagen.index.dayofweek < 5) & [d.date() not in vrij for d in dagen.index]][\"aangeboden\"]\n    if afgebroken:\n        gewoon = gewoon.drop(laatste, errors=\"ignore\")\n    for d, waarde in gewoon.items():\n        buren = [gewoon.get(d + pd.Timedelta(weeks=k)) for k in range(-4, 5) if k]\n        buren = [b for b in buren if b is not None]\n        if len(buren) >= 4:\n            normaal = float(np.median(buren))\n            if normaal and waarde < 0.4 * normaal:\n                laag.append(f\"{_datum(d.date())}: {waarde:.0f} (normaal rond {normaal:.0f})\")\n            elif normaal and waarde > 1.8 * normaal:\n                hoog.append(f\"{_datum(d.date())}: {waarde:.0f} (normaal rond {normaal:.0f})\")\n    if laag:\n        uit.append(bevinding(\"waarschuwing\", \"dag_laag\", q, \"Uitzonderlijk rustige werkdagen\", len(laag),\n                             \"Onder 40% van dezelfde weekdag in de weken eromheen. Sluiting, storing of onvolledige export?\", laag))\n    if hoog:\n        uit.append(bevinding(\"waarschuwing\", \"dag_hoog\", q, \"Uitzonderlijk drukke werkdagen\", len(hoog),\n                             \"Boven 180% van dezelfde weekdag in de weken eromheen. Incident of bijzondere verzending?\", hoog))\n\n    if afgebroken:\n        uit.append(bevinding(\"waarschuwing\", \"laatste_dag_onvolledig\", q, \"Laatste dag lijkt onvolledig\", 1,\n                             f\"{_datum(laatste.date())} stopt om {_klok(dagen['laatste'].iloc[-1])}, gebruikelijk is \"\n                             f\"{_klok(gebruikelijk)}. Laat deze dag weg bij het voorspellen.\"))\n\n\ndef _controleer_niveau(q, maanden, uit):\n    volledig = maanden[~maanden[\"onvolledig\"]].set_index(\"maand\")\n    for v in verschuivingen(volledig[\"aht\"], 6, 0.10, relatief=True):\n        uit.append(bevinding(\"waarschuwing\", \"aht_verschuiving\", q, f\"AHT verschuift rond {v['maand']}\", 1,\n                             f\"Van ongeveer {v['voor']:.0f} s naar {v['na']:.0f} s ({v['verschil'] * 100:+.0f}%). \"\n                             \"Echte verandering, nieuw systeem of andere meetdefinitie?\"))\n    for v in verschuivingen(volledig[\"verloren_pct\"], 6, 7.0, relatief=False):\n        uit.append(bevinding(\"waarschuwing\", \"bereikbaarheid_verschuiving\", q, f\"Verloren oproepen verschuiven rond {v['maand']}\", 1,\n                             f\"Van ongeveer {v['voor']:.0f}% naar {v['na']:.0f}%. Dit be\u00efnvloedt het aandeel herhaalbellers \"\n                             \"en daarmee de vergelijkbaarheid van het aanbod.\"))\n\n\n# ---------------------------------------------------------------- rapport\ndef _dagtabel(x, vrij):\n    minuten = x[\"tijdstip\"].dt.hour * 60 + x[\"tijdstip\"].dt.minute\n    g = x.assign(minuten=minuten).groupby(x[\"tijdstip\"].dt.normalize())\n    dagen = pd.DataFrame({\"aangeboden\": g[\"aangeboden\"].sum(), \"eerste\": g[\"minuten\"].min(), \"laatste\": g[\"minuten\"].max()})\n    typisch = dagen.loc[dagen.index.dayofweek < 5, \"aangeboden\"].median()\n    dagen[\"open\"] = dagen[\"aangeboden\"] > 0.1 * (typisch if pd.notna(typisch) else 0)\n    return dagen\n\n\ndef _maandtabel(x, dagen):\n    m = x[\"tijdstip\"].dt.to_period(\"M\")\n    heeft = bool(x[\"heeft_aangenomen\"].all())\n    aangenomen = x[\"aangenomen\"].fillna(0)\n    gewicht = (aangenomen if heeft else x[\"aangeboden\"]).where(x[\"aht\"].notna(), 0)\n    t = pd.DataFrame({\"aanbod\": x.groupby(m)[\"aangeboden\"].sum(), \"aangenomen\": aangenomen.groupby(m).sum(),\n                      \"teller\": (x[\"aht\"].fillna(0) * gewicht).groupby(m).sum(), \"gewicht\": gewicht.groupby(m).sum()})\n    t[\"open_dagen\"] = dagen[\"open\"].groupby(dagen.index.to_period(\"M\")).sum()\n    t[\"verloren_pct\"] = (1 - t[\"aangenomen\"] / t[\"aanbod\"]) * 100 if heeft else np.nan\n    t[\"aht\"] = t[\"teller\"] / t[\"gewicht\"].replace(0, np.nan)\n    t[\"aanbod_per_dag\"] = t[\"aanbod\"] / t[\"open_dagen\"].replace(0, np.nan)\n    eerste, laatste = dagen.index[0], dagen.index[-1]\n    t[\"onvolledig\"] = [(p == eerste.to_period(\"M\") and eerste.day > 7) or (p == laatste.to_period(\"M\") and laatste.day < 23)\n                       for p in t.index]\n    t.insert(0, \"maand\", t.index.astype(str))\n    return t.drop(columns=[\"teller\", \"gewicht\"]).reset_index(drop=True)\n\n\ndef _of_geen(waarde, cijfers=1):\n    return None if pd.isna(waarde) else round(float(waarde), cijfers)\n\n\ndef controleer(tabel, meldingen=()):\n    \"\"\"Kwaliteitsrapport als gewone Python-objecten.\"\"\"\n    bevindingen, samenvatting, maandrijen = list(meldingen), [], []\n    ontbrekend_per_rij = {}\n    for q, x in tabel.groupby(\"wachtrij\", sort=False):\n        x = x.reset_index(drop=True)\n        vrij = feestdagen_tussen(x[\"tijdstip\"].min().date(), x[\"tijdstip\"].max().date())\n        stap = interval_minuten(x)\n        dagen = _dagtabel(x, vrij)\n        maanden = _maandtabel(x, dagen)\n        _controleer_waarden(q, x, bevindingen)\n        _controleer_aht(q, x, bevindingen)\n        _controleer_tijden(q, x, stap, dagen, bevindingen)\n        _controleer_dagen(q, x, dagen, vrij, bevindingen)\n        _controleer_niveau(q, maanden, bevindingen)\n        ontbrekend_per_rij[q] = {d.date() for d in pd.date_range(dagen.index[0], dagen.index[-1], freq=\"B\").difference(dagen.index)}\n\n        heeft = bool(x[\"heeft_aangenomen\"].all())\n        aangenomen = x[\"aangenomen\"].fillna(0)\n        gewicht = (aangenomen if heeft else x[\"aangeboden\"]).where(x[\"aht\"].notna(), 0)\n        jaren = (dagen.index[-1] - dagen.index[0]).days / 365.25\n        samenvatting.append({\n            \"wachtrij\": q, \"van\": str(dagen.index[0].date()), \"tot\": str(dagen.index[-1].date()), \"jaren\": round(jaren, 1),\n            \"regels\": len(x), \"dagen\": int(dagen[\"open\"].sum()), \"interval_minuten\": stap,\n            \"aangeboden\": int(x[\"aangeboden\"].sum()),\n            \"aangenomen\": int(aangenomen.sum()) if heeft else None,\n            \"verloren_pct\": _of_geen((1 - aangenomen.sum() / x[\"aangeboden\"].sum()) * 100) if heeft else None,\n            \"aht\": _of_geen((x[\"aht\"].fillna(0) * gewicht).sum() / gewicht.sum(), 0) if gewicht.sum() else None,\n        })\n        for r in maanden.itertuples():\n            maandrijen.append({\"wachtrij\": q, \"maand\": r.maand, \"aanbod\": _of_geen(r.aanbod, 0), \"open_dagen\": int(r.open_dagen),\n                               \"aanbod_per_dag\": _of_geen(r.aanbod_per_dag), \"verloren_pct\": _of_geen(r.verloren_pct),\n                               \"aht\": _of_geen(r.aht, 0), \"onvolledig\": bool(r.onvolledig)})\n\n    if len(ontbrekend_per_rij) > 1:\n        samen = sorted(set.intersection(*ontbrekend_per_rij.values()))\n        vrij = feestdagen_tussen(samen[0], samen[-1]) if samen else {}\n        samen = [d for d in samen if d not in vrij]\n        if samen:\n            bevindingen.append(bevinding(\"waarschuwing\", \"alle_wachtrijen_weg\", \"alle\", \"Dagen die in alle wachtrijen ontbreken\",\n                                         len(samen), \"Waarschijnlijk gesloten of een storing in de registratie.\", (_datum(d) for d in samen)))\n    if samenvatting:\n        if len({s[\"tot\"] for s in samenvatting}) > 1:\n            bevindingen.append(bevinding(\"info\", \"einddatum\", \"alle\", \"Wachtrijen eindigen niet op dezelfde datum\", 1,\n                                         \", \".join(f\"{s['wachtrij']}: {s['tot']}\" for s in samenvatting)))\n        kortste = min(s[\"jaren\"] for s in samenvatting)\n        oordeel = (\"Genoeg om een jaarforecast op meerdere startmomenten te toetsen.\" if kortste >= 4 else\n                   \"Een jaarforecast is te toetsen, maar op weinig startmomenten.\" if kortste >= 3 else\n                   \"Te weinig om een jaarforecast betrouwbaar te toetsen.\")\n        bevindingen.append(bevinding(\"info\", \"historie\", \"alle\", f\"Kortste historie: {kortste} jaar\", 1, oordeel))\n\n    bevindingen.sort(key=lambda b: (ERNST[b[\"ernst\"]], b[\"wachtrij\"], b[\"code\"]))\n    return {\"samenvatting\": samenvatting, \"bevindingen\": bevindingen, \"maanden\": maandrijen}\n\n\ndef rapport_van_bestand(inhoud, naam):\n    tabel, meldingen = lees_bestand(inhoud, naam)\n    if tabel.empty:\n        return {\"samenvatting\": [], \"bevindingen\": meldingen, \"maanden\": []}\n    return controleer(tabel, meldingen)\n", "voorbeeld.py": "\"\"\"SYNTHETISCH voorbeeldbestand met opzettelijk ingebouwde datafouten (verzonnen cijfers).\n\nWordt gebruikt door de knop \"voorbeeld\" en door de tests: elke ingebouwde fout moet gevonden worden.\n\"\"\"\nfrom datetime import date, datetime, timedelta\n\nimport numpy as np\n\nfrom .kalender import feestdagen\n\nONVERKLAARD_WEG = [date(2023, 3, 14), date(2024, 9, 18)]\nRUSTIGE_DAG = date(2023, 10, 10)\nSLUITING_VANAF = date(2022, 9, 1)     # daarvoor tot 17:00, daarna tot 15:00\nAHT_OMHOOG_VANAF = date(2024, 1, 1)   # 500 s -> 650 s\nDUBBEL = datetime(2023, 5, 9, 10, 0)\nTE_VEEL_AANGENOMEN = datetime(2023, 5, 10, 11, 0)\nAHT_EXTREEM = datetime(2023, 5, 11, 11, 0)\nEINDE = date(2025, 12, 19)            # laatste dag is afgebroken om 11:00\n\n\ndef csv_bytes(seed=1):\n    rng = np.random.default_rng(seed)\n    regels = [\"Wachtrij;Datum en tijd;Calls Offered;Calls Answered;Calls Average Handling Time\"]\n    dag = date(2022, 1, 3)\n    while dag <= EINDE:\n        vandaag, dag = dag, dag + timedelta(1)\n        if vandaag.weekday() >= 5 or vandaag in feestdagen(vandaag.year) or vandaag in ONVERKLAARD_WEG:\n            continue\n        for wachtrij, basis in ((\"Voorbeeld A\", 20), (\"Voorbeeld B\", 8)):\n            sluit = 17 if vandaag < SLUITING_VANAF else 15\n            moment = datetime(vandaag.year, vandaag.month, vandaag.day, 8, 30)\n            einde = moment.replace(hour=11 if vandaag == EINDE else sluit, minute=0)\n            factor = (0.15 if vandaag == RUSTIGE_DAG else 1.0) * (1.25 if vandaag.weekday() == 0 else 1.0)\n            while moment < einde:\n                aanbod = max(1, int(rng.poisson(basis * factor)))\n                aangenomen = int(rng.binomial(aanbod, 0.9))\n                aht = (650 if vandaag >= AHT_OMHOOG_VANAF else 500) * rng.lognormal(0, 0.08)\n                if wachtrij == \"Voorbeeld A\" and moment == TE_VEEL_AANGENOMEN:\n                    aangenomen = aanbod + 3\n                if wachtrij == \"Voorbeeld A\" and moment == AHT_EXTREEM:\n                    aangenomen, aht = max(aangenomen, 1), 5000\n                regel = (f\"{wachtrij};{moment:%d-%m-%Y %H:%M};{aanbod};{aangenomen or ''};\"\n                         f\"{f'{aht:.2f}'.replace('.', ',') if aangenomen else ''}\")\n                regels.append(regel)\n                if wachtrij == \"Voorbeeld A\" and moment == DUBBEL:\n                    regels.append(regel)\n                moment += timedelta(minutes=15)\n    return \"\\n\".join(regels).encode(\"utf-8\")\n"}</script>
+
+<script type="text/js-worker" id="workercode">
+const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
+const kort = (e) => String(e && e.message || e).trim().split("\n").slice(-2).join(" ").slice(0, 400);
+let klaar;
+
+async function start(bronnen) {
+  const { loadPyodide } = await import(PYODIDE + "pyodide.mjs");
+  const py = await loadPyodide({ indexURL: PYODIDE });
+  await py.loadPackage(["pandas", "micropip"], { messageCallback: () => {} });
+  await py.pyimport("micropip").install("openpyxl==3.1.5");
+  py.FS.mkdirTree("/wfm/wfm_core");
+  for (const [naam, code] of Object.entries(bronnen)) py.FS.writeFile("/wfm/wfm_core/" + naam, code);
+  py.runPython("import sys, json; sys.path.insert(0, '/wfm'); from wfm_core import data, voorbeeld");
+  return py;
+}
+
+self.onmessage = async ({data: b}) => {
+  try {
+    if (b.type === "start") {
+      klaar = start(b.bronnen);
+      await klaar;
+      return self.postMessage({type:"klaar"});
+    }
+    const py = await klaar;
+    if (b.type === "voorbeeld") {
+      py.runPython("_inhoud, _naam = voorbeeld.csv_bytes(), 'voorbeeld.csv'");
+    } else {
+      py.globals.set("_js", new Uint8Array(b.buffer));
+      py.globals.set("_naam", b.naam);
+      py.runPython("_inhoud = bytes(_js.to_py()); del _js");
+    }
+    const json = py.runPython("json.dumps(data.rapport_van_bestand(_inhoud, _naam), allow_nan=False)");
+    py.runPython("del _inhoud");
+    self.postMessage({type:"rapport", json});
+  } catch (e) {
+    self.postMessage({type:"fout", fout:kort(e), bijStart:b.type === "start"});
+  }
+};
+</script>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const nl = (x, n = 0) => x == null ? "-" : x.toLocaleString("nl-NL", { minimumFractionDigits:n, maximumFractionDigits:n });
+const ERNST = { fout:"✖ Fout", waarschuwing:"▲ Let op", info:"● Ter info" };
+let rapport, naam, begin;
+
+function h(tag, attrs = {}, ...kinderen) {
+  const el = tag.startsWith("svg:") ? document.createElementNS("http://www.w3.org/2000/svg", tag.slice(4)) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  el.append(...kinderen.filter((k) => k != null));
+  return el;
+}
+const cel = (tekst, num) => h("td", num ? { class:"num" } : {}, String(tekst));
+
+const worker = new Worker("data:text/javascript;charset=utf-8," + encodeURIComponent($("workercode").textContent), { type:"module" });
+const bezig = (aan) => { $("bestand").disabled = $("voorbeeld").disabled = aan; };
+worker.onerror = (e) => { $("status").textContent = "Het achtergrondproces kon niet starten: " + (e.message || "onbekende fout"); };
+worker.onmessage = ({ data }) => {
+  if (data.type === "klaar") { if (!begin) $("status").textContent = "Klaar voor gebruik. Kies een bestand."; return; }
+  bezig(false);
+  if (data.type === "fout") {
+    $("status").textContent = (data.bijStart ? "Python laden mislukt: " : "Het bestand kon niet worden verwerkt: ") + data.fout;
+    return;
+  }
+  rapport = JSON.parse(data.json);
+  toon();
+  $("status").textContent = `${naam}: verwerkt in ${nl((performance.now() - begin) / 1000, 1)} s.`;
+};
+worker.postMessage({ type:"start", bronnen: JSON.parse($("bronnen").textContent) });
+
+function vraag(bericht, overdracht) {
+  begin = performance.now();
+  bezig(true);
+  $("uitkomst").hidden = true;
+  $("status").textContent = "Bezig met inlezen en controleren...";
+  worker.postMessage(bericht, overdracht);
+}
+$("bestand").onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  naam = f.name;
+  const buffer = await f.arrayBuffer();
+  vraag({ type:"bestand", naam, buffer }, [buffer]);
+  e.target.value = "";
+};
+$("voorbeeld").onclick = () => { naam = "SYNTHETISCH voorbeeld"; vraag({ type:"voorbeeld" }); };
+
+function toon() {
+  $("titel").textContent = "Overzicht per wachtrij: " + naam;
+  $("overzicht").replaceChildren(...rapport.samenvatting.map((s) => h("tr", {},
+    cel(s.wachtrij), cel(`${s.van} t/m ${s.tot}`), cel(nl(s.jaren, 1), true), cel(nl(s.dagen), true),
+    cel(s.interval_minuten >= 1440 ? "dag" : s.interval_minuten + " min", true), cel(nl(s.aangeboden), true),
+    cel(s.verloren_pct == null ? "-" : nl(s.verloren_pct, 1) + "%", true), cel(s.aht == null ? "-" : nl(s.aht) + " s", true))));
+  const rijen = [...new Set(rapport.bevindingen.map((b) => b.wachtrij))];
+  $("filter").replaceChildren(h("option", { value:"" }, "alle"), ...rijen.filter((r) => r !== "alle").map((r) => h("option", { value:r }, r)));
+  toonBevindingen();
+  toonGrafieken();
+  $("maanden").replaceChildren(...rapport.maanden.map((m) => h("tr", {},
+    cel(m.wachtrij), cel(m.maand + (m.onvolledig ? " (onvolledig)" : "")), cel(nl(m.aanbod), true), cel(nl(m.open_dagen), true),
+    cel(nl(m.aanbod_per_dag, 1), true), cel(m.verloren_pct == null ? "-" : nl(m.verloren_pct, 1) + "%", true), cel(nl(m.aht), true))));
+  $("rapport").value = alsTekst();
+  $("uitkomst").hidden = false;
+}
+
+function toonBevindingen() {
+  const keuze = $("filter").value;
+  const lijst = rapport.bevindingen.filter((b) => !keuze || b.wachtrij === keuze || b.wachtrij === "alle");
+  const aantal = (e) => lijst.filter((b) => b.ernst === e).length;
+  $("telling").textContent = `${aantal("fout")} fouten, ${aantal("waarschuwing")} aandachtspunten, ${aantal("info")} ter info. Klik voor uitleg en voorbeelden.`;
+  $("bevindingen").replaceChildren(...lijst.map((b) => h("details", { class:"bevinding" },
+    h("summary", {}, h("span", { class:"ernst " + b.ernst }, ERNST[b.ernst]), ` ${b.wachtrij}: ${b.titel}` + (b.aantal > 1 ? ` (${nl(b.aantal)})` : "")),
+    h("p", {}, b.uitleg),
+    b.voorbeelden.length ? h("ul", {}, ...b.voorbeelden.map((v) => h("li", {}, v))) : null,
+    b.voorbeelden.length && b.aantal > b.voorbeelden.length ? h("p", { class:"zacht" }, `Eerste ${b.voorbeelden.length} van ${nl(b.aantal)} getoond.`) : null)));
+}
+$("filter").onchange = toonBevindingen;
+
+// Lijngrafiek met een reeks: titel benoemt de reeks, kruisdraad met waarde bij aanwijzen.
+function grafiek(titel, punten, eenheid, cijfers) {
+  const B = 330, H = 150, L = 46, R = 8, T = 8, O = 20;
+  const max = Math.max(...punten.map((p) => p.y ?? 0), 1);
+  const stap = [1, 2, 2.5, 5, 10].map((s) => s * 10 ** Math.floor(Math.log10(max / 3))).find((s) => max / s <= 4);
+  const top = Math.ceil(max / stap) * stap;
+  const x = (i) => L + (punten.length < 2 ? 0 : i * (B - L - R) / (punten.length - 1));
+  const y = (v) => H - O - v / top * (H - O - T);
+  const svg = h("svg:svg", { viewBox:`0 0 ${B} ${H}`, role:"img", "aria-label":titel });
+  for (let v = 0; v <= top + stap / 2; v += stap) {
+    svg.append(h("svg:line", { x1:L, x2:B - R, y1:y(v), y2:y(v), stroke:"var(--raster)" }),
+               h("svg:text", { x:L - 5, y:y(v) + 4, "text-anchor":"end" }, nl(v, stap < 1 ? 1 : 0)));
+  }
+  punten.forEach((p, i) => { if (p.maand.endsWith("-01")) svg.append(h("svg:text", { x:x(i), y:H - 5, "text-anchor":"middle" }, p.maand.slice(0, 4))); });
+  let pad = "", los = true;
+  punten.forEach((p, i) => { if (p.y == null) { los = true; return; } pad += `${los ? "M" : "L"}${x(i).toFixed(1)},${y(p.y).toFixed(1)}`; los = false; });
+  const draad = h("svg:line", { y1:T, y2:H - O, stroke:"var(--zacht)", visibility:"hidden" });
+  const stip = h("svg:circle", { r:4, fill:"var(--reeks)", stroke:"var(--vlak)", "stroke-width":2, visibility:"hidden" });
+  svg.append(h("svg:path", { d:pad, fill:"none", stroke:"var(--reeks)", "stroke-width":2, "stroke-linejoin":"round" }), draad, stip);
+  const tip = h("div", { class:"tip", hidden:"" });
+  const fig = h("figure", {}, h("figcaption", {}, titel), svg, tip);
+  svg.onpointermove = (e) => {
+    const vak = svg.getBoundingClientRect();
+    const i = Math.max(0, Math.min(punten.length - 1, Math.round(((e.clientX - vak.left) / vak.width * B - L) / (B - L - R) * (punten.length - 1))));
+    const p = punten[i];
+    if (p.y == null) return;
+    draad.setAttribute("x1", x(i)); draad.setAttribute("x2", x(i)); stip.setAttribute("cx", x(i)); stip.setAttribute("cy", y(p.y));
+    draad.setAttribute("visibility", "visible"); stip.setAttribute("visibility", "visible");
+    tip.textContent = `${p.maand}: ${nl(p.y, cijfers)}${eenheid}`;
+    tip.style.left = Math.max(60, Math.min(vak.width - 60, x(i) / B * vak.width)) + "px";
+    tip.style.top = (y(p.y) / H * vak.height + svg.offsetTop) + "px";
+    tip.hidden = false;
+  };
+  svg.onpointerleave = () => { tip.hidden = true; draad.setAttribute("visibility", "hidden"); stip.setAttribute("visibility", "hidden"); };
+  return fig;
+}
+
+function toonGrafieken() {
+  const maten = [["aanbod_per_dag", "Aanbod per open dag", "", 0], ["verloren_pct", "Verloren oproepen (%)", "%", 1], ["aht", "AHT (seconden)", " s", 0]];
+  $("grafieken").replaceChildren(...maten.flatMap(([sleutel, titel, eenheid, cijfers]) => {
+    if (rapport.maanden.every((m) => m[sleutel] == null)) return [];
+    return [h("h3", {}, titel), h("div", { class:"grafieken" }, ...rapport.samenvatting.map((s) =>
+      grafiek(s.wachtrij, rapport.maanden.filter((m) => m.wachtrij === s.wachtrij && !m.onvolledig).map((m) => ({ maand:m.maand, y:m[sleutel] })), eenheid, cijfers)))];
+  }));
+}
+
+function alsTekst() {
+  const regels = [`Datakwaliteit: ${naam}`, ""];
+  for (const s of rapport.samenvatting) regels.push(`${s.wachtrij}: ${s.van} t/m ${s.tot}, ${s.dagen} open dagen, aangeboden ${s.aangeboden}, verloren ${s.verloren_pct ?? "-"}%, AHT ${s.aht ?? "-"} s`);
+  regels.push("");
+  for (const b of rapport.bevindingen) {
+    regels.push(`[${b.ernst}] ${b.wachtrij}: ${b.titel} (${b.aantal}). ${b.uitleg}`);
+    if (b.voorbeelden.length && b.ernst !== "info") regels.push("    " + b.voorbeelden.slice(0, 10).join(" | "));
+  }
+  return regels.join("\n");
+}
+
+$("kopieer").onclick = async () => {
+  try { await navigator.clipboard.writeText($("rapport").value); $("gekopieerd").textContent = "Gekopieerd."; }
+  catch { $("rapport").select(); $("gekopieerd").textContent = "Geselecteerd: druk op Ctrl+C."; }
+};
+</script>
+</body>
+</html>
